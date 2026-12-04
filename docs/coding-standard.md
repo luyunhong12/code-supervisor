@@ -127,8 +127,14 @@ def write_json(path, value):
 
 ### 5.3 配置与构建文件
 
-本工具聚焦 Python、C++ 及其配置文件，不提供 Java 等其他语言的检查规则。
+本工具支持 Python、C++、JavaScript/Vue/React 及相关配置；不提供 Java 检查规则。
 配置和构建脚本解释单位、默认值、适用条件和非显然的安排，不逐行翻译语法。
+
+### 5.4 JavaScript、Vue 与 React
+
+采用独立的 [JavaScript 规范](javascript-standard.md)：JSDoc 契约、ESM/CommonJS、
+Promise/取消、Vue 组件接口与 React Hook 生命周期按各自生态约定处理。
+不套用 Python Google 分区或 C++ Doxygen 方向标签；简单内联回调允许不写 JSDoc。
 
 ## 6. 命名、格式与数据表达
 
@@ -167,6 +173,7 @@ def write_json(path, value):
 
 每个显式函数参数与配置参数须有对应中文说明，此要求优先于短函数简写规则。
 Python 使用 Google Args；C++ 声明与定义分别使用 Doxygen @param。
+JavaScript 使用 JSDoc；前端参数范围与简单回调例外以 javascript-standard.md 为准。
 真实实例/类方法的 self/cls 接收者可豁免；C++ 未命名参数单列人工核对。
 匿名函数若不能提供可关联说明，应改为具名函数，或明确列为待审查项。
 YAML 每个映射键使用紧邻同层或同行注释，标量数组由所属键说明。

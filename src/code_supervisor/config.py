@@ -21,6 +21,10 @@ GENERATED_DIRS = {
     ".tools",
     ".build",
     "target",
+    "dist",
+    "coverage",
+    ".next",
+    ".nuxt",
 }
 # vendor 不参与自有源码扫描，但可作为隔离构建的输入。
 EXCLUDED = GENERATED_DIRS | {"vendor"}
@@ -70,6 +74,7 @@ def load(root, config_path):
         "commands",
         "required",
         "settings",
+        "exceptions",
     }
     if unknown:
         raise ValueError(f"未知配置项：{sorted(unknown)}")
@@ -91,6 +96,13 @@ def load(root, config_path):
     for name in cfg["source"] + cfg["policy"]:
         if not inside(root, name).exists():
             raise ValueError(f"配置路径不存在：{name}")
+    if "exceptions" in cfg:
+        if not isinstance(cfg["exceptions"], str) or not cfg["exceptions"]:
+            raise ValueError("exceptions 必须为工程内 JSON 文件路径")
+        if not inside(root, cfg["exceptions"]).is_file():
+            raise ValueError("exceptions 文件不存在")
+        if cfg["exceptions"] not in cfg["policy"]:
+            cfg["policy"].append(cfg["exceptions"])
     commands = cfg.setdefault("commands", [])
     if not isinstance(commands, list):
         raise ValueError("commands 必须使用 [[commands]] 数组")
@@ -162,7 +174,7 @@ def validate_command(item, ids):
 
 
 def discover(root, cfg):
-    """发现范围内的 Python/C++ 文件，含未跟踪文件和 Python shebang。
+    """发现范围内的 Python/C++/JavaScript/Vue/TypeScript 文件，含未跟踪文件和 Python shebang。
 
     不遍历符号链接与默认生成目录；返回相对路径到语言的映射。
     路径不可读时传播 OSError，避免把扫描失败当作无问题。
@@ -185,6 +197,18 @@ def discover(root, cfg):
                 continue
             if path.suffix in CPP_SUFFIXES:
                 found[rel.as_posix()] = "cpp"
+            elif path.suffix in {
+                ".js",
+                ".mjs",
+                ".cjs",
+                ".jsx",
+                ".vue",
+                ".ts",
+                ".tsx",
+                ".mts",
+                ".cts",
+            }:
+                found[rel.as_posix()] = "javascript"
             elif path.suffix == ".py":
                 found[rel.as_posix()] = "python"
             elif not path.suffix:

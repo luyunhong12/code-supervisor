@@ -164,6 +164,7 @@ def test_compare_scope_and_selection():
         source_unchanged=True,
         files={"a.py": "python"},
         config_sha256="old",
+        policy_hashes={},
         results=[dict(id="docs", status="fail", findings=[issue])],
     )
     after = dict(before, config_sha256="new", results=[dict(id="docs", status="pass")])

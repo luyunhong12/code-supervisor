@@ -6,23 +6,25 @@ cd "$supervisor_root"
 unset PYTHONPATH
 language="${1:-all}"
 case "$language" in
-    python|cpp|all) ;;
-    *) echo "用法：bash scripts/bootstrap.sh [python|cpp|all]" >&2; exit 2 ;;
+    python|cpp|all|frontend|javascript|vue|react) ;;
+    *) echo "用法：bash scripts/bootstrap.sh [python|cpp|all|frontend|javascript|vue|react]" >&2; exit 2 ;;
 esac
 python3 -m venv .venv
 if [[ "$language" == all ]]; then
     .venv/bin/python -m pip install -r requirements-lock.txt -e '.[quality]' -r requirements-ub.txt
 elif [[ "$language" == python ]]; then
     .venv/bin/python -m pip install -c requirements-lock.txt -e '.[python]' -r requirements-ub.txt
-else
+elif [[ "$language" == cpp ]]; then
     .venv/bin/python -m pip install -c requirements-lock.txt -e '.[cpp]'
+else
+    .venv/bin/python -m pip install -c requirements-lock.txt -e '.[frontend]'
 fi
 mkdir -p .tools
-if [[ "$language" != python ]]; then
+if [[ "$language" == cpp || "$language" == all ]]; then
     cp tools/package.json tools/package-lock.json .tools/
     npm ci --prefix .tools --no-audit --no-fund
 fi
-if [[ "$language" != cpp ]]; then
+if [[ "$language" == python || "$language" == all ]]; then
     .venv/bin/python - <<'PARSER'
 from pathlib import Path
 from tree_sitter_language_pack import configure, PackConfig, get_parser
@@ -30,4 +32,11 @@ configure(PackConfig(cache_dir=str(Path('.tools/parsers').resolve())))
 get_parser('python')
 PARSER
 fi
-.venv/bin/supervisor doctor --language "$language"
+if [[ "$language" != python && "$language" != cpp ]]; then
+    npm ci --ignore-scripts --no-audit --no-fund
+    npm ci --prefix examples/frontend-demo --ignore-scripts --no-audit --no-fund
+    .venv/bin/supervisor doctor --language frontend --project examples/frontend-demo
+fi
+if [[ "$language" == python || "$language" == cpp || "$language" == all ]]; then
+    .venv/bin/supervisor doctor --language "$language"
+fi

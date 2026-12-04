@@ -16,8 +16,7 @@ from code_supervisor.tasks import CheckError
 
 def test_xml_multiline_attributes_and_children():
     """元素、属性与子参数分别关联，不继承父节点说明。"""
-    rows = xml_parameters(
-        """<?xml version="1.0"?>
+    rows = xml_parameters("""<?xml version="1.0"?>
 <!--
     定义船体。
     name：连杆标识。
@@ -27,8 +26,7 @@ def test_xml_multiline_attributes_and_children():
     <!-- 质量，单位 kg。 -->
     <mass>120</mass>
     <missing/>
-</link>"""
-    )
+</link>""")
     assert rows[0]["description"] == "定义船体。"
     assert rows[1]["description"] == "连杆标识。\n用于关节引用。"
     assert rows[2]["description"] == "质量，单位 kg。"
@@ -160,6 +158,7 @@ def test_compare_requires_completed_check(status):
         results=[dict(id="docs", status="fail", findings=[issue])],
         files={"a.py": "python"},
         config_sha256="same",
+        policy_hashes={},
     )
     after = dict(
         before, results=[] if status is None else [dict(id="docs", status=status)]

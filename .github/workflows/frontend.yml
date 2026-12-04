@@ -1,0 +1,52 @@
+name: Frontend and release verification
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SUPERVISOR_REQUIRE_FRONTEND: '1'
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+          cache-dependency-path: examples/frontend-demo/package-lock.json
+      - run: bash scripts/bootstrap.sh frontend
+      - run: npm audit --audit-level=info
+      - run: .venv/bin/python -m pytest -q -p no:cacheprovider tests/test_frontend.py tests/test_frontend_docs.py tests/test_frontend_quality.py tests/test_architecture.py tests/test_onboarding.py tests/test_exceptions.py tests/test_policy_compare.py tests/test_remediation_contracts.py tests/test_remediation_tools.py
+      - run: .venv/bin/supervisor check examples/frontend-demo --profile deep --run-commands
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          include-hidden-files: true
+          name: frontend-evidence
+          path: examples/frontend-demo/.generated/supervisor/
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+      - run: npm ci --prefix examples/frontend-demo --ignore-scripts --no-audit --no-fund
+      - run: python -m venv .venv
+      - run: .venv/bin/python -m pip install '.[release]'
+      - run: bash scripts/verify-release.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          include-hidden-files: true
+          name: verified-distributions
+          path: .generated/release/

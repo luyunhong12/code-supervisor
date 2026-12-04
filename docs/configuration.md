@@ -253,3 +253,19 @@ required.deep。
 副本中。使用 `inputs = ["."]` 时，仍应将 `--output` 设在工程之外；输出目录不能
 包含在待复制输入内。普通源码链接仍然拒绝。Ruff 使用隔离解释器加载已安装工具，
 目标工程和 PYTHONPATH 中的同名模块不会被当成检查器执行。
+
+## 前端文档检查
+
+`checks` 可选 `frontend-docs`；`settings.frontend-docs` 支持 `profile`（默认 quick）、`timeout`、`files`。
+必须使用 `--run-commands`；参数检查包含 JS 时同样需要。安装要求和示例见 [前端指南](frontend.md)。
+
+## 前端质量工具链
+
+复杂度、重复、覆盖率、类型、依赖、漏洞和变异检查已接入，见 [完整质量门禁说明](frontend-quality.md)。
+默认值是可配置项目策略，不是框架统一标准；运行范围与上游限制须随报告一起核对。
+
+
+### js-dependencies.architecture
+
+可选的工程内 JSON 路径，用于完整模块登记与层允许列表；详见 architecture.md。
+启用后 files 不得缩小前端扫描范围，规范版本只支持 1；路径越界、重复登记及未知层会拒绝执行。

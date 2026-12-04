@@ -323,10 +323,33 @@ def parameter_docs(root, files, options, output):
     if not all_files:
         raise CheckError("参数检查范围为空")
     issues, exceptions, errors, counts, hashes = [], [], [], {}, {}
+    frontend_result = None
+    if "javascript" in files.values():
+        from .frontend import frontend_docs
+
+        frontend_result = frontend_docs(
+            root,
+            files,
+            dict(timeout=options.get("timeout", 120), parameters_only=True),
+            output,
+        )
+        issues.extend(frontend_result.get("findings", []))
+        if frontend_result["status"] == "error":
+            errors.extend(
+                frontend_result.get("unparsed")
+                or [
+                    dict(
+                        file="",
+                        reason=frontend_result.get("reason", "前端参数检查失败"),
+                    )
+                ]
+            )
     for name, language in all_files.items():
         data = (root / name).read_bytes()
         hashes[name] = hashlib.sha256(data).hexdigest()
         try:
+            if language == "javascript":
+                continue
             if language == "python":
                 rows, skipped = python_parameters(data.decode("utf-8-sig"))
             elif language == "cpp":
@@ -396,9 +419,10 @@ def parameter_docs(root, files, options, output):
         status="error" if errors else "fail" if issues else "pass",
         findings=issues,
         parameter_count=sum(counts.values()),
+        frontend=frontend_result,
         configuration_files=configs,
         exceptions=exceptions,
         unparsed=errors,
         evidence=evidence,
-        scope="显式Python/C++函数形参、YAML映射键及XML内联注释及有逐路径Markdown说明的JSON参数；self/cls接收者、C++未命名形参单列；其他配置格式未实现时报告错误。注释单位、范围与真实性仍须语义审查。",
+        scope="Python/C++参数计数不含前端；前端JSDoc结果单独记录，简单内联回调豁免。显式Python/C++函数形参、YAML映射键及XML内联注释及有逐路径Markdown说明的JSON参数；self/cls接收者、C++未命名形参单列；其他配置格式未实现时报告错误。注释单位、范围与真实性仍须语义审查。",
     )

@@ -97,6 +97,28 @@ def compare_reports(before, after):
     )
     # 双方都未知时不能视为相同；单方未知已由不相等覆盖。
     scope_changed |= old_configs is None or old_configs != new_configs
+    policy_changed = any(
+        before.get(field) != after.get(field)
+        for field in (
+            "policy_hashes",
+            "rule_set_version",
+            "version",
+            "toolchain",
+            "exceptions_sha256",
+        )
+    )
+    policy_unknown = "policy_hashes" not in before or "policy_hashes" not in after
+    scope_changed |= policy_changed or policy_unknown
+    # 检查器自己的范围、规则和架构哈希也属于证据，不能只比较 TOML 文件名。
+    for name in previous.keys() & current.keys():
+        old_row, new_row = previous[name], current[name]
+        for field in ("configured_options", "files"):
+            if old_row.get(field) != new_row.get(field):
+                scope_changed = True
+        if (old_row.get("architecture") or {}).get("policy_sha256") != (
+            new_row.get("architecture") or {}
+        ).get("policy_sha256"):
+            scope_changed = True
     snapshots_valid = valid_snapshot(before) and valid_snapshot(after)
     added, resolved, unverified = [], [], []
     for key in sorted(old.keys() | new.keys()):
@@ -126,6 +148,9 @@ def compare_reports(before, after):
             != current.get(name, {}).get("status")
         ],
         scope_changed=scope_changed,
+        snapshots_valid=snapshots_valid,
+        policy_changed=policy_changed,
+        policy_unknown=policy_unknown,
         note="差异按诊断次数比较；项目或范围不一致、快照无效及检查未完成时归入unverified。行号移动配对及具体修复对象仍需复核。",
     )
 
@@ -151,9 +176,21 @@ def sarif(report):
         for issue in row.get("findings", []):
             result = dict(
                 ruleId=row["id"] + "/" + issue["rule"],
-                level="warning",
+                level=(
+                    issue.get("severity")
+                    if issue.get("severity") in {"error", "warning", "note"}
+                    else "warning"
+                ),
                 message=dict(text=issue["message"]),
             )
+            if issue.get("exception"):
+                result["suppressions"] = [
+                    dict(
+                        kind="external",
+                        status="accepted",
+                        justification=issue["exception"]["reason"],
+                    )
+                ]
             name = issue["file"]
             if name:
                 path = Path(name)

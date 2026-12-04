@@ -19,6 +19,7 @@ def report(lines):
         root="/project/A",
         files={"a.cc": "cpp"},
         config_sha256="same",
+        policy_hashes={},
         source_unchanged=True,
         results=[
             dict(

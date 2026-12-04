@@ -102,3 +102,54 @@ void f(){ (object->*member)(); }
     assert [i for i, value in enumerate(adapted) if value == 10] == [
         i for i, value in enumerate(source) if value == 10
     ]
+
+
+@pytest.mark.parametrize("type_name", ["Parameters", "model::Parameters"])
+def test_constructor_empty_default_keeps_parameter_contract(type_name):
+    """构造函数空初始化默认值不隐藏具名形参或邻近语法错误。
+
+    Args:
+        type_name: 显式默认参数类型。
+    """
+    from code_supervisor.parameter_docs import cpp_parameters
+
+    source = (
+        "class C { public:\n"
+        "/** @brief 构造模型。 @param config 模型参数。 */\n"
+        f"explicit C({type_name} config={{}}): p(config) {{}}\n"
+        "};\n"
+    ).encode()
+    records, _, complete = cpp_parameters(source)
+    assert complete
+    assert [row["parameter"] for row in records] == ["config"]
+    assert records[0]["description"] == "模型参数。"
+    assert not cpp_parameters(source + b"void broken(;")[2]
+    assert cpp_parameter_source(source).count(b"\n") == source.count(b"\n")
+
+
+def test_component_registration_preserves_following_function():
+    """组件注册适配保留真实函数参数，且不改写同名字符串。"""
+    from code_supervisor.parameter_docs import cpp_parameters
+
+    source = b'namespace usv {\nGZ_SIM_REGISTER_COMPONENT("usv.Cmd", Cmd)\nint f(int x) { return x; }\n}\n'
+    records, _, complete = cpp_parameters(source)
+    assert complete
+    assert [row["parameter"] for row in records] == ["x"]
+    literal = b'auto text = R"(GZ_SIM_REGISTER_COMPONENT("usv.Cmd", Cmd))";\n'
+    assert cpp_parameter_source(literal) == literal
+    assert not cpp_parameters(source + b"int bad(;")[2]
+
+
+@pytest.mark.parametrize("parameter", ["Config c = {", "Config c =", "= {}"])
+def test_incomplete_constructor_default_remains_invalid(parameter):
+    """必需字段的恢复节点不能使残缺构造函数被误认为合法。
+
+    Args:
+        parameter: 缺少类型或初始化器的真实 C++ 参数文本。
+    """
+    from code_supervisor.parameter_docs import cpp_parameters
+
+    source = ("class C { C(" + parameter + "); };\n").encode()
+    adapted = cpp_parameter_source(source)
+    assert adapted.count(b"\n") == source.count(b"\n")
+    assert not cpp_parameters(source)[2]

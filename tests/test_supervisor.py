@@ -249,8 +249,7 @@ def test_cpp_documented_constructor_and_template(tmp_path):
     Args:
         tmp_path: pytest 提供的独立临时目录，用于构造工程与证据文件。
     """
-    (tmp_path / "part.hh").write_text(
-        """/** @file part.hh
+    (tmp_path / "part.hh").write_text("""/** @file part.hh
  * @brief 中文文件。
  */
 /** @brief 数值容器。 */
@@ -259,8 +258,7 @@ template<class T> class Box {
   /** @brief 初始化。 */
   Box() {}
 };
-"""
-    )
+""")
     result = cpp_docs(tmp_path, ["part.hh"])
     assert result["status"] == "pass", result
     assert result["definitions"] == 2

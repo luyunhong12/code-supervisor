@@ -38,3 +38,6 @@ Doxygen只处理文档，C++命名、格式、所有权等另按项目代码规�
 ## 新增强制门禁：逐参数中文说明（2026-11-03）
 
 在原24项之外，逐个检查函数具名参数和配置参数的对应中文说明。执行parameter-docs并核对其覆盖范围、例外和未解析项；不能把文件头注释当作所有参数说明。规范正文见 coding-standard.md 第9节；配置方式见 configuration.md。
+
+JavaScript/Vue/React 采用独立的 [JS 规范](javascript-standard.md) 和 frontend-docs。
+JSDoc、异步契约与框架生命周期按 JS 生态审查，简单内联回调不套用 Python/C++ 强制逐参数注释要求。

@@ -1,55 +1,41 @@
-# 当前验证状态
+# 当前验证状态：0.3.1
 
-日期：2026-11-19。这里仅保留当前代码的验证结果；已被后续验证替代的阶段记录不再维护。
+更新日期：2026-12-05（Asia/Shanghai）。本轮剩余变异、测试与依赖修复已完成，已同步正式项目，配置范围内的全部检查通过。规则集为 2026.12.2。
 
-## 完整 deep
-
-修复必需检查门禁、参数配置文件范围比较、clang-tidy 相对编译目录后，
-从头完整执行 `supervisor check . --profile deep --run-commands`，退出码 **0**。
-quick/full 检查也通过；最终 deep 内再次执行了完整测试。
+## 验证结果
 
 | 检查 | 结果 |
 | --- | --- |
-| 完整测试与隔离基线 | 478 项全部通过（本轮新增 26 项） |
-| Python 文档、参数说明、Black、Ruff | 全部通过 |
-| Python 变异检查 | 752 个候选全部执行并被测试发现 |
-| 存活、未覆盖、无效、执行错误、预算耗尽 | 均为 0 |
-| 检查期间源码快照 | 未变化，报告哈希与当前源码一致 |
+| 完整回归测试 | 797 项通过，比前一轮增加 146 项；各深度分组均再次执行完整套件及独立覆盖率基线 |
+| 工具自身完整 Python 变异 | 1165 / 1165 检出；存活、未覆盖、执行错误、无效、预算耗尽均为 0 |
+| 文档、逐参数说明、Black、Ruff | 所有深度分组及正式项目 full 检查通过 |
+| 前端示例深度检查 | JS/Vue/React 文档、复杂度、重复、类型、架构边界、覆盖率、依赖审计、变异检查全部通过 |
+| 前端示例覆盖率 | 行、分支、函数、语句均为 100% |
+| 前端示例变异 | 17 / 17 检出，分数及最低门槛均为 100% |
+| Python、C++ 示例 | 两类完整 deep 检查通过，正式安装后再次通过 |
+| Python 依赖 | Black 26.10.1、pytest 9.0.3；完整锁文件审计 0 已知漏洞，pip check 通过 |
+| npm 依赖 | 根工具链、前端示例、C++ 辅助工具三份锁文件均为 0 已知漏洞 |
+| 全新前端安装 | bootstrap frontend 成功；CI 等价清单 309 项测试通过；示例 deep 与 pip check 通过 |
+| 发布验证 | wheel/sdist 构建、twine 严格检查、从 sdist 重建 wheel、源码树外干净安装与实际 Python/前端失败退出码验证均通过 |
+| 同步完整性 | 同步前校验正式文件未被另行修改；同步后及正式复测后源码哈希与已验证副本一致 |
 
-范围是全部 15 个核心 Python 文件和 2 个维护脚本，预算 2000。
-`__init__.py` 当前没有变异位置。测试、示例和 shell 安装器由测试套件验证，
-不属于 Python 变异目标。没有变异豁免，结果来自同一轮全量运行。
+## 存活变异复核与范围
 
-本轮简化了一处产生等价变异的重复条件，并补测双方旧报告都缺配置清单的情况。
-新增工具链测试沿用先快后慢的执行顺序，保留全部测试，减少变异失败后的重复编译。
-中止运行的部分结果未计入通过证据；最终独立进程从头完成，耗时约 595 秒。
+原先的 104 个存活和 16 个未覆盖项通过补充边界测试、真实工具测试及等价代码简化处理。没有添加豁免、排除核心模块或降低门槛。
 
-证据目录：`/tmp/code-supervisor-required-scope-deep-complete-20261119/20261119T071412Z-19179eb9`。
-`report.txt` / `report.json` 为完整报告，`tests.log` 和 `mutator/coverage-test.log`
-记录测试与隔离基线，`mutator/mutator.json` 保留逐项变异结果。
-上一级目录的 `runner-result.json` 记录最终进程退出码与耗时。
+本轮仍覆盖同一组 22 个核心 Python 模块与维护脚本。候选数由 1172 变为 1165：安装器安全覆盖规则带来净增 5 个候选，前端适配器移除冗余选项减少 1 个，C++ 兼容逻辑以等价 AST 形状匹配改写减少 11 个。逐文件前后范围见候选复核记录。
 
-## 本轮真实使用回归
+完整变异在隔离副本按四个互不重叠的模块集合运行，每组保留全部 797 项测试。汇总核对原版生成器的全部候选 ID、源码、规范、版本与工具链哈希。正式项目同步后再次运行 full、三类示例 deep、全部依赖审计和发布验证，并核对源码与该深度证据完全一致。中断及修复前失败轮次不计入最终结果。
 
-- 必需的 C++ 检查因扫描范围不适用时退出 2，并在报告与 SARIF 中保留错误；普通可选项仍可报告不适用。
-- YAML/XML 文件删除、移动或新增均视为范围变化，消失的诊断归入待验证；在原文件补齐注释仍可确认解决。
-- 旧报告缺少配置文件清单或清单类型损坏时保守处理；清单顺序变化不制造范围变更。
-- 真实 `-I../include` 构建下，Clang 包含记录、分析器与 tidy 头文件规则均按编译目录定位，SARIF 使用项目相对路径。
-- 同一源文件用两套头文件搜索路径编译时，分别执行数据库条目，只报告实际有缺陷的头文件。
+Shell 脚本由语法检查和实际安装／发布流程验证；前端 .mjs 规则由前端测试及示例验证。Python 变异数量不代表这些文件也执行了同一种变异分析。CI 配置已更新并在本地执行等价流程；未将本地结果表述为远端 GitHub Actions 的运行记录。发布包已构建验证，未上传注册表。
 
-独立 CLI 检查与 `supervisor compare` 的证据位于
-`/tmp/supervisor-required-scope-verified-_1k_sakh`，包含 `summary.json`、
-`compare-cli.json` 及各场景报告；多套编译命令的真实场景位于
-`/tmp/supervisor-multiple-compile-verified-p92v_pf2`。
-故意植入的缺陷应退出 1，必需检查未完成应退出 2，这些负例不属于验证失败。
+## 证据
 
-## 范围与限制
-
-已有 XML 注释、执行授权、vendor 范围筛选、报告路径、工具隔离、快照完整性、
-退出码协议与重复诊断计数等测试继续执行。本轮未删除或豁免测试。
-
-通过当前测试和变异算子不等于证明没有缺陷。单位、物理模型、需求完整性、
-宏展开及未执行路径仍需项目审查；Python 变异数字不代表 C++ 业务程序的穷举覆盖。
-头文件按编译数据库与 Clang 包含记录验证，不能证明所有宏组合和模板实例均已分析。
-本轮未重新执行整车物理仿真、联网漏洞查询或远程 CI，不沿用旧结果宣称这些能力通过。
-具体工具范围与环境限制见 [能力边界](docs/capabilities.md)。
+- [完整变异汇总](.generated/self-check/20261204T170752Z/summary.json)与[全部变异记录](.generated/self-check/20261204T170752Z/mutator.json)。原始报告保留隔离路径；[归档路径映射](.generated/remediation-20261205/archived-reports.json)可定位正式项目内副本。
+- [逐文件候选范围复核](.generated/remediation-20261205/candidate-scope-review.json)。
+- [正式项目完整检查](.generated/remediation-20261205/full.log)、[前端 deep](.generated/remediation-20261205/frontend-deep.log)、[Python deep](.generated/remediation-20261205/python-deep.log)、[C++ deep](.generated/remediation-20261205/cpp-deep.log)。
+- [Python 审计](.generated/remediation-20261205/python-audit.json)、[npm 根审计](.generated/remediation-20261205/audit-node-root.log)、[npm 示例审计](.generated/remediation-20261205/audit-node-demo.log)、[npm 辅助工具审计](.generated/remediation-20261205/audit-node-tools.log)。
+- [全新前端测试](.generated/remediation-20261205/remediation-fresh-frontend-tests.log)与[全新前端 deep](.generated/remediation-20261205/remediation-fresh-frontend-deep.log)。
+- [正式发布验证日志](.generated/remediation-20261205/release.log)；发布包及 SHA256SUMS 位于 `.generated/release/0.3.1/`。
+- [同步及哈希记录](.generated/remediation-20261205/sync-result.json)；原文件备份位于 `.generated/remediation-backup-20261205/`。
+- [修复说明](docs/remediation-20261205.md)；[0.3.0 历史失败记录](docs/validation-0.3.0-20261205.md)。

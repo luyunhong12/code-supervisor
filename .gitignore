@@ -9,3 +9,7 @@ dist/
 .tools/
 .hypothesis/
 .coverage*
+
+# Frontend dependencies and machine-local editor settings
+node_modules/
+.vscode/

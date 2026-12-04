@@ -8,7 +8,6 @@ import tomllib
 
 from code_supervisor.tasks import snapshot
 
-
 CONFIG = """version = 1
 name = "carriage-isolated"
 source = ["src", "tools"]

@@ -17,6 +17,10 @@ def integration_priority(item):
         item: pytest 测试项。
     """
     return item.path.name in {
+        "test_remediation_tools.py",
+        "test_frontend_docs.py",
+        "test_frontend_quality.py",
+        "test_architecture.py",
         "test_advanced.py",
         "test_supervisor.py",
         "test_native_usage.py",

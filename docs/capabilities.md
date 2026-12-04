@@ -1,4 +1,4 @@
-# 能力与验证边界（0.2.0）
+# 能力与验证边界（0.3.1）
 
 下列为已实现接口，不意味着每个目标工程已经配置或全部通过。
 
@@ -66,3 +66,17 @@ C++ 参数检查识别独立行 `Q_OBJECT`、简单的
 Python 变异位置使用 coverage 的语句首行映射，避免多行表达式被误报未覆盖。
 副本进程继承检测工具搜索路径，Python 源码导入路径仍仅包含副本及其 src。
 副本隔离不是安全沙箱；工具路径继承不改变执行可信项目代码的授权边界。
+
+组件注册另支持 `GZ_SIM_REGISTER_COMPONENT`。构造函数中具名类型参数的空默认初始化 `T value={}` 会在解析副本中补回类型，以绕过 tree-sitter-cpp 0.23 的缺失类型节点；不改写目标源码，不展开宏，不将其他语法错误视为通过。
+
+## JavaScript/Vue/React 注释与契约
+
+`frontend-docs` 接入 eslint-plugin-jsdoc，并补充中文说明和 Vue 静态 props/emits 检查。
+`parameter-docs` 的 JS 分支复用参数规则，需要 --run-commands；简单内联回调豁免。
+React props/组件/Hook 使用 JSDoc 契约；Promise、闭包、Effect 清理、slots 等语义需人工核对。
+TypeScript 注释检查尚不支持，不能视为通过；详见 [JS 规范](javascript-standard.md)。
+
+## 前端质量检查
+
+已接入 js-complexity、js-duplicates、js-coverage、js-types、js-dependencies、js-vulnerabilities 和 js-mutation。
+工具、阈值、范围和 Vue script setup 变异限制详见 [前端质量门禁](frontend-quality.md)。

@@ -5,6 +5,21 @@ import math
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "js-complexity": ("frontend_quality", "complexity", "javascript", "quick", True),
+    "js-duplicates": ("frontend_quality", "duplicates", "javascript", "full", True),
+    "js-coverage": ("frontend_quality", "coverage", "javascript", "full", True),
+    "js-types": ("frontend_quality", "types", "javascript", "full", True),
+    "js-dependencies": ("frontend_quality", "dependencies", "javascript", "full", True),
+    "js-vulnerabilities": (
+        "frontend_quality",
+        "vulnerabilities",
+        "javascript",
+        "full",
+        True,
+    ),
+    "js-mutation": ("frontend_quality", "mutation", "javascript", "deep", True),
+    "frontend-docs": ("frontend", "frontend_docs", "javascript", "quick", True),
+    "eslint": ("frontend", "eslint", "javascript", "quick", True),
     "parameter-docs": ("parameter_docs", "parameter_docs", None, "quick", False),
     "pyright": ("audit", "pyright", "python", "full", False),
     "dependencies": ("audit", "dependencies", None, "full", False),
@@ -28,6 +43,38 @@ REGISTRY = {
 COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 OPTIONS = {
+    "js-complexity": {
+        "max_params",
+        "max_statements",
+        "max_lines",
+        "max_callbacks",
+        "max_depth",
+        "complexity",
+    },
+    "js-duplicates": {"min_lines", "min_tokens", "maximum"},
+    "js-coverage": {
+        "config",
+        "runner",
+        "statements",
+        "argv",
+        "branches",
+        "lines",
+        "functions",
+    },
+    "js-types": {"config"},
+    "js-dependencies": {"config", "forbidden", "architecture"},
+    "js-vulnerabilities": {"severity"},
+    "js-mutation": {
+        "inputs",
+        "runner",
+        "argv",
+        "mutant_timeout",
+        "config",
+        "jobs",
+        "minimum",
+    },
+    "frontend-docs": set(),
+    "eslint": set(),
     "parameter-docs": {"paths", "documentation"},
     "pyright": {"config"},
     "dependencies": {"forbidden", "include_forbidden", "module_roots"},
@@ -61,6 +108,50 @@ def validate_settings(settings):
     for name, options in settings.items():
         if not isinstance(options, dict) or set(options) - (COMMON | OPTIONS[name]):
             raise ValueError(f"{name} 含未知设置项")
+        if name.startswith("js-"):
+            for key in (
+                "complexity",
+                "max_depth",
+                "max_params",
+                "max_statements",
+                "max_lines",
+                "max_callbacks",
+            ):
+                if key in options and (
+                    type(options[key]) is not int or options[key] < 1
+                ):
+                    raise ValueError(f"{name}.{key} 必须是正整数")
+            for key in ("maximum", "lines", "branches", "functions", "statements"):
+                if key in options and (
+                    type(options[key]) not in {int, float}
+                    or not math.isfinite(options[key])
+                    or not 0 <= options[key] <= 100
+                ):
+                    raise ValueError(f"{name}.{key} 必须在 0 到 100 之间")
+            if "config" in options and (
+                not isinstance(options["config"], str) or not options["config"]
+            ):
+                raise ValueError(f"{name}.config 必须是非空路径")
+            runners = {
+                "js-coverage": {"c8", "vitest"},
+                "js-mutation": {"command", "vitest"},
+            }
+            if "runner" in options and options["runner"] not in runners.get(
+                name, set()
+            ):
+                raise ValueError(f"{name}.runner 无效")
+            if "severity" in options and options["severity"] not in {
+                "info",
+                "low",
+                "moderate",
+                "high",
+                "critical",
+            }:
+                raise ValueError("js-vulnerabilities.severity 无效")
+        if "architecture" in options and (
+            not isinstance(options["architecture"], str) or not options["architecture"]
+        ):
+            raise ValueError("architecture 必须是工程内非空路径")
         if "documentation" in options:
             documentation = options["documentation"]
             if not isinstance(documentation, dict) or not all(
@@ -166,7 +257,11 @@ def advanced_checks(root, cfg, files, output, profile, enabled):
             result = dict(status="not-run", reason="不属于本次模式")
         elif language and language not in files.values():
             result = dict(status="not-applicable", reason="范围内无适用语言源码")
-        elif (executes or options.get("executable")) and not enabled:
+        elif (
+            executes
+            or options.get("executable")
+            or (name == "parameter-docs" and "javascript" in files.values())
+        ) and not enabled:
             result = dict(
                 status="not-run",
                 reason="需 --run-commands 执行自定义程序、隔离测试/构建或漏洞查询",

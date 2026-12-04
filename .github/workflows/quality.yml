@@ -5,7 +5,9 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60
+    env:
+      SUPERVISOR_REQUIRE_FRONTEND: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -13,17 +15,21 @@ jobs:
           python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24.18.0'
       - run: sudo apt-get update && sudo apt-get install -y cmake g++ doxygen
       - run: bash scripts/bootstrap.sh
+      - run: npm audit --audit-level=info
+      - run: npm audit --prefix tools --package-lock-only --audit-level=info
+      - run: .venv/bin/python -m pip_audit -r requirements-lock.txt --no-deps --disable-pip
       - run: PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q -p no:cacheprovider
-      - run: .venv/bin/supervisor check . --profile full --run-commands
+      - run: .venv/bin/supervisor check . --profile deep --run-commands
       - run: .venv/bin/supervisor check examples/python-demo --profile deep --run-commands
       - run: .venv/bin/supervisor check examples/cpp-demo --profile deep --run-commands
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          include-hidden-files: true
           name: supervisor-evidence
           path: |
-            .generated/supervisor/**/report.*
-            examples/*/.generated/supervisor/**/report.*
+            .generated/supervisor/
+            examples/*/.generated/supervisor/

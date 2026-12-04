@@ -180,8 +180,31 @@ def cpp_parameter_source(source):
                 b"GZ_ADD_PLUGIN",
                 b"GZ_ADD_PLUGIN_ALIAS",
                 b"GZ_PHYSICS_ADD_PLUGIN",
+                b"GZ_SIM_REGISTER_COMPONENT",
             }:
                 edits.append((call.end_byte, call.end_byte, b";"))
+        elif (node.is_missing, node.type, parent.type) == (
+            True,
+            "type_identifier",
+            "compound_literal_expression",
+        ):
+            # 用完整语法形状匹配该解析器缺陷，避免分散的冗余短路条件。
+            declaration = parent.parent
+            if declaration is None:
+                continue
+            if declaration.type != "optional_parameter_declaration":
+                continue
+            declared_type = declaration.child_by_field_name("type")
+            value = parent.child_by_field_name("value")
+            # 锁定语法中这两项都是必需字段；缺失 token 仍以 MISSING 节点表示。
+            if declared_type.type not in {"type_identifier", "qualified_identifier"}:
+                continue
+            if (
+                value.type,
+                value.text,
+                declaration.child_by_field_name("default_value"),
+            ) == ("initializer_list", b"{}", parent):
+                edits.append((value.start_byte, value.start_byte, declared_type.text))
         elif node.type == "ERROR" and parent.type == "declaration":
             if re.fullmatch(rb"asm\([A-Za-z_]\w*\)", node.text):
                 edits.append((node.start_byte, node.end_byte, b" " * len(node.text)))

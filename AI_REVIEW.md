@@ -12,6 +12,7 @@
 3. 查看工作区变更，区分用户正在进行的工作；不覆盖、不恢复、不提交无关变更。
 4. 用户约定优先。Python 使用 Google 风格中文说明；C++ 使用 Doxygen 中文说明。
    Python Google 全文的导入、命名、类型与语义要求也应审查，但机器只验证声明的子集。
+   JS/Vue/React 单独遵循 [JavaScript 规范](docs/javascript-standard.md)，不跨语言照搬注释形式。
    Black 的项目配置是明确的排版约定；Doxygen 不是 C++ 排版器。
 
 ## 执行检查
@@ -65,3 +66,9 @@ CRAP<10 是审查目标，复杂 case 有合理理由时记录例外；不机械
 运行 parameter-docs 时必须显式配置 paths，覆盖相关配置目录；空列表明确表示只查函数。
 XML 默认读取标准内联注释，JSON 使用 documentation 参数表。核对报告中的扫描范围、
 例外与未解析项，再人工审查单位、坐标系、范围和业务含义。
+
+## JavaScript/Vue/React 审查入口
+
+运行 eslint 与 frontend-docs（需 --run-commands）；前者检查代码和框架规则，后者检查固定的 JSDoc/中文契约。
+逐项审查 Promise 拒绝、取消/超时、闭包竞态、Vue props/emits、React props/Hook、Effect 清理和资源所有权。
+简单内联回调不机械要求完整 JSDoc；缺少说明不允许用批量空模板来“修复”。

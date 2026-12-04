@@ -9,7 +9,16 @@ import subprocess
 import sys
 import uuid
 
-from . import __version__
+from . import __version__, RULE_SET_VERSION
+from .onboarding import (
+    scaffold_frontend,
+    detect_language,
+    frontend_template,
+    frontend_doctor,
+    setup_frontend,
+    toolchain_identity,
+)
+from .exceptions import apply_exceptions
 from .adapters import REGISTRY, advanced_checks
 from .checks import black_check, python_docs, ruff_check
 from .config import PROFILE_ORDER, discover, load
@@ -166,7 +175,9 @@ def outcome(results):
     selected = [r for r in results if r.get("selected", True)]
     if any(r["status"] in {"error", "not-run"} for r in selected):
         return 2
-    return 1 if any(r["status"] == "fail" for r in selected) else 0
+    return (
+        1 if any(r.get("gate_status", r["status"]) == "fail" for r in selected) else 0
+    )
 
 
 def write_report(output, report):
@@ -191,6 +202,8 @@ def write_report(output, report):
     ]
     for result in report["results"]:
         lines.append(f"{result['id']}：{LABELS[result['status']]}")
+        if result.get("gate_status"):
+            lines.append("  门禁例外已接受；原始失败诊断保留。")
         for key in ("reason", "scope"):
             if result.get(key):
                 lines.append("  " + result[key])
@@ -228,7 +241,7 @@ def check(args):
             root, options.get("paths", [])
         ):
             raise ValueError(
-                "扫描范围内没有 Python/C++ 或已配置的参数文件，拒绝空扫描通过"
+                "扫描范围内没有 Python/C++/JavaScript/Vue/TypeScript 或已配置的参数文件，拒绝空扫描通过"
             )
     output_base = (
         args.output.resolve() if args.output else root / ".generated" / "supervisor"
@@ -242,6 +255,8 @@ def check(args):
     before = fingerprints(root, files)
     report = dict(
         version=__version__,
+        rule_set_version=RULE_SET_VERSION,
+        toolchain=toolchain_identity(root),
         root=str(root),
         profile=args.profile,
         git=git_metadata(root),
@@ -279,6 +294,7 @@ def check(args):
             hashlib.sha256(config.read_bytes()).hexdigest() != report["config_sha256"]
         )
         changed |= fingerprints(root, cfg["policy"]) != report["policy_hashes"]
+        changed |= toolchain_identity(root) != report["toolchain"]
     except OSError:
         changed = True
     if changed:
@@ -289,6 +305,9 @@ def check(args):
                 reason="检查期间源码、配置或规范变化，结果不代表一致快照",
             )
         )
+    apply_exceptions(
+        results, root / cfg["exceptions"] if cfg.get("exceptions") else None
+    )
     report.update(
         results=results, exit_code=outcome(results), source_unchanged=not changed
     )
@@ -310,13 +329,34 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     environment = sub.add_parser("doctor", help="检查工具安装情况")
     environment.add_argument(
-        "--language", choices=("python", "cpp", "all"), default="all"
+        "--language",
+        choices=("python", "cpp", "all", "javascript", "vue", "react", "frontend"),
+        default="all",
     )
+    environment.add_argument("--project", type=Path, default=Path.cwd())
+    setup = sub.add_parser("setup", help="输出前端依赖安装计划；--install 才执行")
+    setup.add_argument("project", type=Path)
+    setup.add_argument(
+        "--language",
+        choices=("javascript", "vue", "react", "frontend"),
+        default="javascript",
+    )
+    setup.add_argument("--install", action="store_true")
     diff = sub.add_parser("compare", help="比较两份历史报告，不隐藏已有问题")
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
+    diff.add_argument(
+        "--fail-on-new",
+        action="store_true",
+        help="新增问题返回 1；范围不可比或证据不完整返回 2",
+    )
     init = sub.add_parser("init", help="创建项目配置，不覆盖已有文件")
     init.add_argument("project", type=Path)
+    init.add_argument(
+        "--language",
+        choices=("auto", "python", "cpp", "all", "javascript", "vue", "react"),
+        default="auto",
+    )
     run = sub.add_parser("check", help="检查源码并输出证据")
     run.add_argument("project", type=Path)
     run.add_argument("--config", type=Path)
@@ -329,19 +369,26 @@ def main():
     )
     args = parser.parse_args()
     try:
+        if args.action == "setup":
+            return setup_frontend(args.project.resolve(), args.language, args.install)
         if args.action == "doctor":
+            if args.language in {"javascript", "vue", "react", "frontend"}:
+                return frontend_doctor(args.project.resolve(), args.language)
             return doctor(args.language)
         if args.action == "compare":
-            print(
-                json.dumps(
-                    compare_reports(
-                        json.loads(args.before.read_text()),
-                        json.loads(args.after.read_text()),
-                    ),
-                    ensure_ascii=False,
-                    indent=2,
-                )
-            )
+            before = json.loads(args.before.read_text())
+            after = json.loads(args.after.read_text())
+            comparison = compare_reports(before, after)
+            print(json.dumps(comparison, ensure_ascii=False, indent=2))
+            if args.fail_on_new:
+                if (
+                    not comparison["snapshots_valid"]
+                    or comparison["scope_changed"]
+                    or comparison["unverified"]
+                    or after.get("exit_code") == 2
+                ):
+                    return 2
+                return 1 if comparison["added"] else 0
             return 0
         if args.action == "init":
             if not args.project.is_dir():
@@ -349,11 +396,22 @@ def main():
             with (args.project / "supervisor.toml").open(
                 "x", encoding="utf-8"
             ) as stream:
-                stream.write(TEMPLATE)
+                language = (
+                    detect_language(args.project)
+                    if args.language == "auto"
+                    else args.language
+                )
+                stream.write(
+                    frontend_template(args.project, language)
+                    if language in {"javascript", "vue", "react"}
+                    else TEMPLATE
+                )
+            if language in {"javascript", "vue", "react"}:
+                scaffold_frontend(args.project, language)
             print("已创建 supervisor.toml，请确认扫描范围及测试命令。")
             return 0
         return check(args)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
         print(f"配置或执行错误：{exc}", file=sys.stderr)
         return 2
 

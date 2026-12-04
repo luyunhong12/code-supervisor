@@ -1,0 +1,360 @@
+/** @file 执行独立的 JavaScript 文档检查，不继承项目关闭规则或自动修复设置。 */
+import { createRequire } from "node:module";
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve, extname } from "node:path";
+
+const [manifestPath, reportPath] = process.argv.slice(2);
+const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+const requireProject = createRequire(resolve(manifest.root, "package.json"));
+const { Linter } = requireProject("eslint");
+const jsdoc = requireProject("eslint-plugin-jsdoc").default;
+const { parse, tokenizers } = requireProject("comment-parser");
+const cn = /[\u4e00-\u9fff]/u;
+
+/**
+ * 创建中文说明与组件接口的补充规则，JSDoc 语法和契约交给标准插件。
+ * @param {object} context - ESLint 提供的源码及诊断接口。
+ * @returns {object} AST 访问器集合。
+ */
+function create(context) {
+  const source = context.sourceCode;
+  const paramsOnly = manifest.parametersOnly;
+  /**
+   * 提交节点诊断。
+   * @param {object} node - 违规节点。
+   * @param {string} message - 诊断文字。
+   */
+  const report = (node, message) => context.report({ node, message });
+  /**
+   * 解析紧邻的 JSDoc 块。
+   * @param {object} comment - 候选注释。
+   */
+  const description = (comment) => {
+    if (comment?.type !== "Block" || !comment.value.startsWith("*"))
+      return null;
+    return parse(`/*${comment.value}*/`, {
+      spacing: "preserve",
+      tokenizers: [
+        tokenizers.tag(),
+        tokenizers.type(),
+        (spec) =>
+          [
+            "param",
+            "arg",
+            "argument",
+            "property",
+            "prop",
+            "typedef",
+            "callback",
+          ].includes(spec.tag)
+            ? tokenizers.name()(spec)
+            : spec,
+        tokenizers.description("preserve"),
+      ],
+    })[0];
+  };
+  /**
+   * 读取节点之前的连续注释。
+   * @param {object} node - 语法节点。
+   */
+  const preceding = (node) => {
+    const comment = source.getCommentsBefore(node).at(-1);
+    return comment &&
+      source.text.slice(comment.range[1], node.range[0]).trim() === ""
+      ? description(comment)
+      : null;
+  };
+  /**
+   * 获取非计算属性名称。
+   * @param {object} node - 属性节点。
+   */
+  const key = (node) => !node.computed && (node.key?.name ?? node.key?.value);
+  /**
+   * 核对组件接口的逐成员说明。
+   * @param {object} node - 接口表达式。
+   * @param {string} kind - 接口类别。
+   */
+  const checkMembers = (node, kind) => {
+    if (!node || !["ObjectExpression", "ArrayExpression"].includes(node.type)) {
+      report(
+        node || source.ast,
+        `${kind} 使用动态或外部声明，无法静态核对逐项说明，请人工审查。`,
+      );
+      return;
+    }
+    for (const member of node.properties || node.elements) {
+      if (!member) continue;
+      const name = node.type === "ArrayExpression" ? member.value : key(member);
+      if (typeof name !== "string") {
+        report(member, `${kind} 的展开或计算名称无法静态核对，请人工审查。`);
+        continue;
+      }
+      if (!cn.test(preceding(member)?.description || "")) {
+        report(member, `${kind} ${name} 缺少紧邻的中文 JSDoc 说明。`);
+      }
+    }
+  };
+  return {
+    /**
+     * 检查模块和 Vue 脚本说明。
+     * @param {object} node - 程序节点。
+     */
+    Program(node) {
+      const comments = source.getAllComments();
+      const first = node.body[0]?.range[0] ?? Infinity;
+      const fileDoc = comments
+        .filter((c) => c.range[0] < first)
+        .some((c) => {
+          const doc = description(c);
+          return doc?.tags.some(
+            (t) =>
+              ["file", "fileoverview", "module"].includes(t.tag) &&
+              cn.test(t.description),
+          );
+        });
+      const fragment = source.parserServices.getDocumentFragment?.();
+      for (const element of fragment?.children || []) {
+        if (element.type !== "VElement" || element.name !== "script") continue;
+        for (const attribute of element.startTag.attributes) {
+          if (
+            attribute.key?.name === "src" ||
+            (attribute.key?.name === "lang" &&
+              !["js", "javascript"].includes(attribute.value?.value))
+          ) {
+            report(
+              element,
+              "Vue 外部 script 或非 JavaScript 语言不在当前文档检查范围，请单独配置检查。",
+            );
+          }
+        }
+      }
+      const header = fragment?.comments?.find(
+        (c) =>
+          c.type === "HTMLComment" &&
+          source.text.slice(0, c.range[0]).trim() === "",
+      );
+      if (!paramsOnly && !fileDoc && !cn.test(header?.value || "")) {
+        report(
+          node,
+          "文件缺少中文 @file/@module 说明；Vue 也可使用文件开头的 HTML 组件说明。",
+        );
+      }
+      for (const error of fragment?.errors || []) {
+        // Vue SFC 允许普通 HTML 元素自闭合，与 eslint-plugin-vue 的默认约定一致。
+        if (
+          error.code === "non-void-html-element-start-tag-with-trailing-solidus"
+        )
+          continue;
+        report(node, `Vue 模板解析不完整：${error.message}`);
+      }
+      for (const comment of comments) {
+        const doc = description(comment);
+        if (!doc) continue;
+        const tags = doc.tags.filter((t) =>
+          paramsOnly
+            ? ["param", "arg", "argument", "property", "prop"].includes(t.tag)
+            : [
+                "param",
+                "arg",
+                "argument",
+                "returns",
+                "return",
+                "throws",
+                "exception",
+                "yields",
+                "yield",
+                "property",
+                "prop",
+              ].includes(t.tag),
+        );
+        for (const tag of tags) {
+          if (!cn.test(tag.description))
+            report(comment, `@${tag.tag} ${tag.name || ""} 缺少中文语义说明。`);
+        }
+      }
+    },
+    /**
+     * 检查 Vue 编译宏接口。
+     * @param {object} node - 调用节点。
+     */
+    CallExpression(node) {
+      if (paramsOnly) return;
+      if (
+        node.callee.type === "Identifier" &&
+        ["defineProps", "defineEmits"].includes(node.callee.name)
+      ) {
+        checkMembers(
+          node.arguments[0],
+          node.callee.name === "defineProps" ? "Vue prop" : "Vue event",
+        );
+      }
+    },
+    /**
+     * 检查选项式组件接口。
+     * @param {object} node - 属性节点。
+     */
+    Property(node) {
+      if (paramsOnly) return;
+      // 限定 Vue 组件对象，避免把业务数据中名为 props/emits 的字段当作组件。
+      if (!context.filename.endsWith(".vue")) return;
+      const object = node.parent;
+      const owner = object?.parent;
+      const component =
+        owner?.type === "ExportDefaultDeclaration" ||
+        (owner?.type === "CallExpression" &&
+          owner.callee.name === "defineComponent");
+      if (component && ["props", "emits"].includes(key(node))) {
+        checkMembers(
+          node.value,
+          key(node) === "props" ? "Vue prop" : "Vue event",
+        );
+      }
+    },
+    /**
+     * 检查声明的中文语义说明。
+     * @param {object} node - 函数或类节点。
+     */
+    "FunctionDeclaration, FunctionExpression, ArrowFunctionExpression, ClassDeclaration, ClassExpression"(
+      node,
+    ) {
+      if (paramsOnly) return;
+      let anchor = node;
+      const wrapper = node.parent;
+      const called = wrapper?.callee;
+      if (
+        wrapper?.type === "CallExpression" &&
+        ((called.type === "Identifier" &&
+          ["memo", "forwardRef"].includes(called.name)) ||
+          (called.type === "MemberExpression" &&
+            called.object.name === "React" &&
+            ["memo", "forwardRef"].includes(called.property.name)))
+      ) {
+        anchor = wrapper;
+        if (
+          wrapper.parent?.type === "VariableDeclarator" &&
+          wrapper.parent.parent.declarations.length === 1
+        )
+          anchor = wrapper.parent.parent;
+      }
+      if (
+        ["MethodDefinition", "Property", "PropertyDefinition"].includes(
+          node.parent?.type,
+        )
+      )
+        anchor = node.parent;
+      if (
+        node.parent?.type === "VariableDeclarator" &&
+        node.parent.parent.declarations.length === 1
+      )
+        anchor = node.parent.parent;
+      if (anchor.parent?.type.startsWith("Export")) anchor = anchor.parent;
+      const doc = preceding(anchor) || preceding(node);
+      if (doc && !cn.test(doc.description))
+        report(anchor, "函数、组件、Hook 或类的 JSDoc 摘要缺少中文用途说明。");
+    },
+  };
+}
+
+const commonRules = {
+  "jsdoc/check-param-names": "error",
+  "jsdoc/check-property-names": "error",
+  "jsdoc/check-tag-names": "error",
+  "jsdoc/check-types": "error",
+  "jsdoc/valid-types": "error",
+  "jsdoc/require-param": ["error", { checkDestructured: true }],
+  "jsdoc/require-param-description": "error",
+  "jsdoc/require-param-type": "error",
+  "jsdoc/require-property": "error",
+  "jsdoc/require-property-description": "error",
+  "jsdoc/require-property-type": "error",
+  // 命名接口需要契约；表达式形式的简单内联回调不强制 JSDoc。
+  "jsdoc/require-jsdoc": [
+    "error",
+    {
+      require: {
+        FunctionDeclaration: true,
+        ClassDeclaration: true,
+        MethodDefinition: true,
+      },
+      contexts: [
+        "VariableDeclarator > ArrowFunctionExpression",
+        "VariableDeclarator > FunctionExpression",
+        "ExportDefaultDeclaration > ArrowFunctionExpression",
+        "CallExpression[callee.name=/^(memo|forwardRef)$/] > ArrowFunctionExpression",
+        "CallExpression[callee.name=/^(memo|forwardRef)$/] > FunctionExpression",
+        'CallExpression[callee.object.name="React"][callee.property.name=/^(memo|forwardRef)$/] > ArrowFunctionExpression',
+        'CallExpression[callee.object.name="React"][callee.property.name=/^(memo|forwardRef)$/] > FunctionExpression',
+        'Property[value.type="FunctionExpression"]',
+        'Property[value.type="ArrowFunctionExpression"]',
+      ],
+      enableFixer: false,
+    },
+  ],
+  "supervisor/chinese-contract": "error",
+};
+const fullRules = {
+  "jsdoc/require-description": "error",
+  "jsdoc/require-returns": "error",
+  "jsdoc/require-returns-check": "error",
+  "jsdoc/require-returns-description": "error",
+  "jsdoc/require-returns-type": "error",
+  "jsdoc/require-throws": "error",
+  "jsdoc/require-throws-description": "error",
+  "jsdoc/require-throws-type": "error",
+  "jsdoc/require-yields-description": "error",
+  "jsdoc/require-yields-type": "error",
+  "jsdoc/require-yields": "error",
+  "jsdoc/require-yields-check": "error",
+};
+const results = [];
+for (const file of manifest.files) {
+  try {
+    const suffix = extname(file);
+    if ([".ts", ".tsx", ".mts", ".cts"].includes(suffix))
+      throw new Error(
+        "本规则集面向 JavaScript；TypeScript 注释检查需单独配置，不能计为通过。",
+      );
+    const parser =
+      suffix === ".vue"
+        ? requireProject("vue-eslint-parser")
+        : requireProject("espree");
+    const messages = new Linter().verify(
+      readFileSync(resolve(manifest.root, file), "utf8"),
+      [
+        {
+          files: ["**/*.{js,mjs,cjs,jsx,vue}"],
+          languageOptions: {
+            parser,
+            ecmaVersion: "latest",
+            sourceType: suffix === ".cjs" ? "commonjs" : "module",
+            parserOptions: { ecmaFeatures: { jsx: true } },
+          },
+          linterOptions: { noInlineConfig: true },
+          plugins: {
+            jsdoc,
+            supervisor: {
+              rules: {
+                "chinese-contract": {
+                  meta: { schema: [], type: "suggestion" },
+                  create,
+                },
+              },
+            },
+          },
+          settings: {
+            jsdoc: { mode: "jsdoc", exemptDestructuredRootsFromChecks: false },
+          },
+          rules: {
+            ...commonRules,
+            ...(manifest.parametersOnly ? {} : fullRules),
+          },
+        },
+      ],
+      { filename: file },
+    );
+    results.push({ file, messages });
+  } catch (error) {
+    results.push({ file, error: error.message });
+  }
+}
+writeFileSync(reportPath, JSON.stringify(results));

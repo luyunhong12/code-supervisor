@@ -17,5 +17,25 @@
 
 ## 执行边界
 
-职责是否合理仍由 AI/人工结合代码审查。机器端已实现显式 Python 模块和 C++ include 禁止依赖规则。
+职责是否合理仍由 AI/人工结合代码审查。机器端支持 Python 模块、C++ include 禁止依赖规则，以及 JS/Vue/React 的显式模块登记和层允许列表。
 规则须由项目明确声明，不能把现有依赖全部自动认定为正确；动态加载不在该静态检查范围内。
+
+
+## JS/Vue/React 模块登记与层边界
+
+js-dependencies 可配置 `architecture = "docs/module-boundaries.json"`。
+规范文件包含 version=1、layers、modules；layers 每项包含 id、description、allow、external，
+modules 每项包含 path、layer、responsibility。allow 列出允许直接依赖的本地层（同层也需显式列出），
+external 是外部模块名称的 glob 允许列表，例如 node:crypto、react、vue；空列表禁止外部依赖。
+JSON 中只写项目真实存在的模块，不为了框架预建空目录或按照现有所有依赖无条件放行。
+
+自动检查覆盖：未登记模块、已登记但未扫描/已删除模块、跨层导入、外部模块、循环和无法解析导入。
+import/export-from/require/字面量动态 import 按 dependency-cruiser 实际解析的边检查。
+开启 architecture 时不接受 files 子集；建议 source=["."] 加明确的非源码/数据排除，避免新目录逃离扫描。
+把 JSON 和架构说明加入 supervisor.policy；报告额外保存 architecture.json，含每条边、分类和规范 SHA256。
+若规范在工具执行期间变化，本次结果无效。
+
+模块职责、React 状态所有者、Vue composable 的副作用归属以及 HTTP/回调注入关系仍需人工判断。
+浏览器层不要允许 node:*；服务端适配器不要反向引用页面或启动入口。
+对于 Vue/React，页面负责组合，组件消费 props 和回调/事件，Hook/composable 封装状态/副作用；
+纯领域逻辑不依赖 UI 框架，具体层名称和允许方向由项目明确，不声称有统一官方目录标准。

@@ -1,6 +1,6 @@
 # Code Supervisor · 代码督导队
 
-Code Supervisor 是一个给 Python 和 C++ 工程做代码审查的命令行工具。工具装一份，每个工程用自己的 `supervisor.toml` 指定要查的代码、规则和测试。你可以直接在终端运行，拿到中文报告；整个检查过程不需要 AI 或模型密钥。
+Code Supervisor 是一个给 Python、C++ 和 JavaScript/Vue/React 工程做代码审查的命令行工具。工具装一份，每个工程用自己的 `supervisor.toml` 指定要查的代码、规则和测试。你可以直接在终端运行，拿到中文报告；整个检查过程不需要 AI 或模型密钥。
 
 ## 为什么我用 Markdown
 
@@ -10,10 +10,11 @@ Code Supervisor 是一个给 Python 和 C++ 工程做代码审查的命令行工
 
 ## 第一次运行
 
-下面以 Linux 为例。在 Ubuntu 24.04 上，请先准备 Git、Python 3.12（含 venv）、Node.js、npm、CMake/CTest、GCC/G++（含 gcov）和 Doxygen，并确保可以联网。默认安装并检查 Python 与 C++ 完整工具链。只检查一种语言时，可用下面的按需安装方式。
+下面以 Linux 为例。在 Ubuntu 24.04 上，请先准备 Git、Python 3.12（含 venv）、Node.js、npm、CMake/CTest、GCC/G++（含 gcov）和 Doxygen，并确保可以联网。默认安装并检查 Python、C++ 和前端工具链。Node 要求 ^22.22.2 或 >=24.15.0；CI 已验证 24.18.0。只检查一种语言时，可用下面的按需安装方式。
 
 ```bash
-sudo apt-get install git python3-venv nodejs npm cmake g++ doxygen
+sudo apt-get install git python3-venv cmake g++ doxygen
+# Node.js 与 npm 请另外准备，并确认 Node 满足上面的版本要求。
 ```
 
 ```bash
@@ -63,18 +64,34 @@ Supervisor 自有代码与文档采用 [MIT 许可证](LICENSE)。中文清单�
 
 ## 按语言安装
 
-工具只维护 Python、C++ 及相关配置检查；Node.js/npm 是 C++ 重复检测器
-jscpd 的运行依赖，不表示支持 JavaScript 项目检查。
+Python/C++ 使用下面的安装分组。JavaScript、Vue、React 通过工程本地 ESLint 接入，
+安装与配置见 [前端检查指南](docs/frontend.md) 和 [可运行示例](examples/frontend-demo)。
+前端检查使用 `--run-commands`，因为 ESLint 配置和插件属于可执行项目代码。
 
 ```bash
 bash scripts/bootstrap.sh python  # Python 高级检查，不安装 C++ 工具链或 jscpd
 bash scripts/bootstrap.sh cpp     # C++ 高级检查，不安装 Python 的 ub 工具
-bash scripts/bootstrap.sh all     # 默认：两种语言
+bash scripts/bootstrap.sh frontend # 前端开发工具与示例依赖
+bash scripts/bootstrap.sh all      # 默认：Python、C++ 和前端
 .venv/bin/supervisor doctor --language python
 .venv/bin/supervisor doctor --language cpp
+.venv/bin/supervisor doctor --language frontend --project examples/frontend-demo
 ```
 
 Python 模式仍需 Python、venv、Git 和网络；C++ 模式另需 CMake/CTest、
 GCC/G++、gcov、Doxygen、Node.js/npm。安装器不负责安装系统包。
 已有环境不会因选择某模式而卸载原有工具。完整测试套件需要 all 环境。
 XML 标准注释规范见 [代码规范](docs/coding-standard.md#91-xml-标准注释)。
+
+前端注释规则见 [JavaScript 规范](docs/javascript-standard.md)：JSDoc、异步契约、Vue 组件通信与 React Hook，使用 `frontend-docs` 执行。
+
+## 前端质量工具链
+
+复杂度、重复、覆盖率、类型、依赖、漏洞和变异检查已接入，见 [完整质量门禁说明](docs/frontend-quality.md)。
+默认值是可配置项目策略，不是框架统一标准；运行范围与上游限制须随报告一起核对。
+
+## 前端接入与工程生命周期
+
+0.3.1 支持 JS/Vue/React 的安装计划、框架初始化、环境诊断、前端 CI、精确诊断例外及干净发布包验证。
+命令、迁移行为和例外格式见 [工具生命周期](docs/tool-lifecycle.md)。
+当前实测结果以 [VALIDATION.md](VALIDATION.md) 为准，历史通过记录不代表新版本已通过所有门禁。
