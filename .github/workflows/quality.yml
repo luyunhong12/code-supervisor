@@ -8,6 +8,7 @@ jobs:
     timeout-minutes: 60
     env:
       SUPERVISOR_REQUIRE_FRONTEND: "1"
+      FRONTEND_NODE_MODULES: ${{ github.workspace }}/examples/frontend-demo/node_modules
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -1,11 +1,11 @@
-# 能力与验证边界（0.3.1）
+# 能力与验证边界（0.4.0）
 
 下列为已实现接口，不意味着每个目标工程已经配置或全部通过。
 
 | 检查 ID | 使用实现 | 检测内容与边界 |
 |---|---|---|
 | python-docs / black / ruff | AST、Black、Ruff | 中文 Google 文档基础规则、格式、语法及静态错误；不是 Google 全文认证 |
-| parameter-docs | AST、tree-sitter、YAML节点、Expat | Python/C++参数、YAML键、XML元素及属性内联注释、JSON参数表；兼容XML旧参数表，支持纯配置工程；不证明语义真实 |
+| parameter-docs | AST、tree-sitter、YAML节点、Expat、tomlkit/ConfigParser | Python/C++参数、YAML键、XML元素及属性内联注释、JSON参数表、TOML/INI逐项注释；兼容XML旧参数表，支持纯配置工程；不证明语义真实 |
 | pyright | Pyright | 静态类型；缺存根保留诊断，动态行为仍需测试 |
 | dependencies | 本项目 AST/import/include 规则 | 明确禁止的模块依赖，支持相对导入；不推断架构合理性，不检查动态加载 |
 | security | Bandit | Python 安全模式；候选有误报，不覆盖完整攻击面 |
@@ -23,6 +23,8 @@
 | cpp-sanitizers | ASan + UBSan | 实际执行路径上的内存/未定义行为，UBSan 禁止错误恢复以免假通过 |
 | cpp-thread | 单独 TSan 构建 | 测试实际触发的竞争；宿主不兼容返回错误，不能与 ASan 同构建 |
 | cpp-mutation | 本项目有限二元算子后端 | 每项清理重编译再测试；**不是 Mull**，不覆盖其全部算子/宏/模板情形 |
+| runtime-dependencies | Node 解析钩子 / 外部报告 | 已声明场景的实际模块图和分层边界；未执行分支不保证 |
+| business-contracts | 隔离执行与声明式断言 | 按真实输出校验已声明业务条件；不自动推断缺失需求 |
 | acceptance | 结构化验收协议 | 业务布尔判据、数值性能上限；需项目自己提供真实判据与测量 |
 | doctor / compare / SARIF | 本项目 | 环境可用性、历史差异、可消费机器报告；不掩盖执行失败 |
 
@@ -74,7 +76,7 @@ Python 变异位置使用 coverage 的语句首行映射，避免多行表达式
 `frontend-docs` 接入 eslint-plugin-jsdoc，并补充中文说明和 Vue 静态 props/emits 检查。
 `parameter-docs` 的 JS 分支复用参数规则，需要 --run-commands；简单内联回调豁免。
 React props/组件/Hook 使用 JSDoc 契约；Promise、闭包、Effect 清理、slots 等语义需人工核对。
-TypeScript 注释检查尚不支持，不能视为通过；详见 [JS 规范](javascript-standard.md)。
+TypeScript/TSX 与 Vue TypeScript 注释采用编译器 AST 检查；详见 [类型与配置注释](typescript-standard.md)。动态依赖与声明式业务规则通过 [运行时契约](runtime-contracts.md) 接入。
 
 ## 前端质量检查
 

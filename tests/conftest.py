@@ -18,6 +18,7 @@ def integration_priority(item):
     """
     return item.path.name in {
         "test_remediation_tools.py",
+        "test_typescript_docs.py",
         "test_frontend_docs.py",
         "test_frontend_quality.py",
         "test_architecture.py",

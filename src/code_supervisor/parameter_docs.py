@@ -11,6 +11,7 @@ from .configuration_docs import (
     markdown_descriptions,
     attach_descriptions,
 )
+from .structured_docs import toml_parameters, ini_parameters
 from .config import inside, walk
 from .cpp import nodes, preceding, targets, cpp_parameter_source
 from .cpp import qt_parameter_source as qt_parameter_source
@@ -362,9 +363,17 @@ def parameter_docs(root, files, options, output):
                     )
             elif (root / name).suffix.lower() in {".yaml", ".yml"}:
                 rows, skipped = yaml_parameters(data.decode("utf-8-sig")), []
-            elif (root / name).suffix.lower() in XML_SUFFIXES | {".json"}:
+            elif (root / name).suffix.lower() in XML_SUFFIXES | {
+                ".json",
+                ".toml",
+                ".ini",
+            }:
                 is_json = (root / name).suffix.lower() == ".json"
-                parse = json_parameters if is_json else xml_parameters
+                parse = {
+                    ".json": json_parameters,
+                    ".toml": toml_parameters,
+                    ".ini": ini_parameters,
+                }.get((root / name).suffix.lower(), xml_parameters)
                 rows = parse(data.decode("utf-8-sig"))
                 document = options.get("documentation", {}).get(name)
                 if is_json and not document:
@@ -424,5 +433,5 @@ def parameter_docs(root, files, options, output):
         exceptions=exceptions,
         unparsed=errors,
         evidence=evidence,
-        scope="Python/C++参数计数不含前端；前端JSDoc结果单独记录，简单内联回调豁免。显式Python/C++函数形参、YAML映射键及XML内联注释及有逐路径Markdown说明的JSON参数；self/cls接收者、C++未命名形参单列；其他配置格式未实现时报告错误。注释单位、范围与真实性仍须语义审查。",
+        scope="Python/C++参数计数不含前端；前端JSDoc结果单独记录，简单内联回调豁免。显式Python/C++函数形参、YAML映射键及XML内联注释、TOML/INI声明及有逐路径Markdown说明的JSON参数；self/cls接收者、C++未命名形参单列；其他配置格式未实现时报告错误。注释单位、范围与真实性仍须语义审查。",
     )

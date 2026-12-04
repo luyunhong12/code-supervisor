@@ -165,5 +165,5 @@ def frontend_docs(root, files, options, output):
         unparsed=errors,
         files=selected,
         evidence=str(report),
-        scope="JavaScript JSDoc 契约、中文说明及 Vue 静态 props/emits；简单内联回调不强制 JSDoc。异步失败、闭包、生命周期和语义真实性需人工审查。",
+        scope="JavaScript JSDoc 与 TypeScript 原生类型契约、中文说明及 Vue 静态 props/emits；简单内联回调不强制 JSDoc。异步失败、闭包、生命周期和语义真实性需人工审查。",
     )

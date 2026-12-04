@@ -18,7 +18,7 @@
 纯 JS 工程只需 eslint、@eslint/js、globals，并删除 Vue、React 导入和配置块。
 Vue 示例面向 Vue 3，React 示例面向 JSX 和自动 JSX runtime；React 版本按工程调整。
 Node 文件需要单独配置 globals.node，浏览器代码使用 globals.browser，避免混淆运行环境。
-TypeScript 文件虽然被识别，但需另装 typescript-eslint 并配置解析器；不声称仅凭此示例完成类型检查。
+TypeScript 初始化安装并配置 @typescript-eslint/parser；类型检查由 js-types 调用 TypeScript 或 vue-tsc。
 
 ## 规则范围
 
@@ -54,7 +54,7 @@ full = ["eslint", "frontend-docs"]
 支持 `profile`、`timeout`、`files`。项目本地依赖是可执行代码，因此仍需 `--run-commands`。
 原有 `parameter-docs` 现在可检查前端 JSDoc 参数；混合语言项目包含前端时也需要此执行开关。
 不要重复配置 frontend-docs 和 parameter-docs 只为增加检查数量；需要配置文件参数时再同时启用。
-TypeScript 或 Vue lang=ts 不属于本版 JS 注释规则；解析不完整不能当作通过。
+TypeScript、TSX、Vue lang=ts/tsx 由专用 TypeScript AST 注释规则检查；解析失败不能视为通过。详见 typescript-standard.md。
 
 ## 前端质量工具链
 

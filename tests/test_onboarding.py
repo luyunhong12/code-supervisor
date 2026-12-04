@@ -263,3 +263,24 @@ def test_doctor_executable_failures(tmp_path, monkeypatch, capsys, failure):
     monkeypatch.setattr(onboarding.subprocess, "run", run)
     assert onboarding.frontend_doctor(tmp_path, "javascript") == 2
     assert all(not row["available"] for row in json.loads(capsys.readouterr().out)[:2])
+
+
+def test_typescript_detection_and_templates(tmp_path):
+    """有类型源码才推断 TypeScript，模板的 JSX 范围保持合法。
+
+    Args:
+        tmp_path: 独立前端工程。
+    """
+    from code_supervisor.onboarding import detect_language, scaffold_frontend
+
+    (tmp_path / "package.json").write_text('{"devDependencies":{"typescript":"5.9.3"}}')
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/a.js").write_text("export const a=1;")
+    assert detect_language(tmp_path) == "javascript"
+    (tmp_path / "src/a.ts").write_text("export const b: number=1;")
+    assert detect_language(tmp_path) == "typescript"
+    scaffold_frontend(tmp_path, "typescript")
+    config = json.loads((tmp_path / "tsconfig.json").read_text())
+    assert "**/*.jsx" in config["include"]
+    assert "**/*.tsx" in config["include"]
+    assert "@typescript-eslint/parser" in (tmp_path / "eslint.config.mjs").read_text()

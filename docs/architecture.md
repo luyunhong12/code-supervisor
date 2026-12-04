@@ -39,3 +39,5 @@ import/export-from/require/字面量动态 import 按 dependency-cruiser 实际�
 浏览器层不要允许 node:*；服务端适配器不要反向引用页面或启动入口。
 对于 Vue/React，页面负责组合，组件消费 props 和回调/事件，Hook/composable 封装状态/副作用；
 纯领域逻辑不依赖 UI 框架，具体层名称和允许方向由项目明确，不声称有统一官方目录标准。
+
+计算型动态加载可由 `runtime-dependencies` 的实际执行场景补充；复用同一 architecture JSON，配置与范围详见 [运行时契约](runtime-contracts.md)。

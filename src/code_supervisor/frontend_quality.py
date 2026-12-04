@@ -346,6 +346,10 @@ def types(root, files, options, output):
         )
     else:
         compiler["typeRoots"] = [str(root / "node_modules/@types")]
+    # 派生配置所在目录也需能解析工程的默认环境类型；显式 typeRoots 仍由父配置控制。
+    modules = output / "node_modules"
+    if not modules.exists():
+        modules.symlink_to(root / "node_modules", target_is_directory=True)
     path = save(output, "tsconfig", config)
     vue = any(n.endswith(".vue") for n in names)
     command = binary(
@@ -583,7 +587,7 @@ def mutation(root, files, options, output):
         thresholds=dict(high=80, low=60, break_=None),
         concurrency=options.get("jobs", 2),
         timeoutMS=options.get("mutant_timeout", 10000),
-        tempDirName=str(output / "stryker-tmp"),
+        tempDirName=str(work / "stryker-tmp"),
         cleanTempDir=True,
         incremental=False,
     )

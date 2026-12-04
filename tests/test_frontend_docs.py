@@ -149,9 +149,9 @@ def test_valid_contracts(project, source, suffix):
             "supervisor/chinese-contract",
         ),
         (
-            '<!-- 中文组件。 --><script lang="ts">const a = 1;</script>',
+            '<!-- 中文组件。 --><script lang="ts">function missing(value: string) {return value;}</script>',
             ".vue",
-            "supervisor/chinese-contract",
+            "TS-DOC-PARAM",
         ),
         (
             "/** @file 中文文件。 */\nconst title = memo(() => <h1>Hello</h1>);",
@@ -188,13 +188,13 @@ def test_parse_error(project):
     assert check(project, "export function ( {")["status"] == "error"
 
 
-def test_typescript_not_silently_passed(project):
+def test_typescript_without_header_reports_missing_contract(project):
     """当前 JS 规则不得把未支持的 TS 文档当作通过。
 
     Args:
         project: 测试工程。
     """
-    assert check(project, "const a: number = 1;", ".ts")["status"] == "error"
+    assert check(project, "const a: number = 1;", ".ts")["status"] == "fail"
 
 
 def test_parameters_integration(project):

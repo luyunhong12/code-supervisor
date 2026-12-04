@@ -62,7 +62,7 @@ def test_generated_type_configuration(tmp_path, case):
     assert not list(tmp_path.glob("*.js.map"))
 
 
-@pytest.mark.parametrize("extends", [False, True])
+@pytest.mark.parametrize("extends", [False, True, "default-roots"])
 def test_type_adapter_checks_and_never_emits(tmp_path, monkeypatch, extends):
     """即便父配置试图关闭检查或开启输出，适配器仍强制执行安全的 checkJs。
 
@@ -75,7 +75,8 @@ def test_type_adapter_checks_and_never_emits(tmp_path, monkeypatch, extends):
     (tmp_path / "node_modules/@types/node/index.d.ts").write_text(
         "declare const vendor: MissingVendorType;\n"
     )
-    (tmp_path / "out").mkdir()
+    output = tmp_path.parent / (tmp_path.name + "-evidence")
+    output.mkdir()
     source = '/** @type {number} */\nexport const value="bad";\n'
     (tmp_path / "a.js").write_text(source)
 
@@ -90,6 +91,21 @@ def test_type_adapter_checks_and_never_emits(tmp_path, monkeypatch, extends):
         return ["node", str(MODULES / package / entry)]
 
     monkeypatch.setattr(quality, "binary", binary)
+    original_link = Path.symlink_to
+    links = []
+
+    def directory_link(path, target, target_is_directory=False):
+        """保存真实链接行为，确认 Windows 所需的目录链接标识。
+
+        Args:
+            path: 报告目录的依赖链接。
+            target: 工程依赖目录。
+            target_is_directory: 是否明确建立目录链接。
+        """
+        links.append(target_is_directory)
+        return original_link(path, target, target_is_directory=target_is_directory)
+
+    monkeypatch.setattr(Path, "symlink_to", directory_link)
     options = {}
     if extends:
         config = dict(
@@ -103,17 +119,20 @@ def test_type_adapter_checks_and_never_emits(tmp_path, monkeypatch, extends):
                 typeRoots=[str(tmp_path / "node_modules/@types")],
             )
         )
+        if extends == "default-roots":
+            del config["compilerOptions"]["typeRoots"]
         (tmp_path / "parent.json").write_text(json.dumps(config))
         options["config"] = "parent.json"
-    result = quality.types(tmp_path, {"a.js": "javascript"}, options, tmp_path / "out")
+    result = quality.types(tmp_path, {"a.js": "javascript"}, options, output)
     assert result["status"] == "fail" and any(
         r["rule"] == "TS2322" for r in result["findings"]
     )
     assert (tmp_path / "a.js").read_text() == source
     (tmp_path / "a.js").write_text("export const value=1;\n")
-    result = quality.types(tmp_path, {"a.js": "javascript"}, options, tmp_path / "out")
+    result = quality.types(tmp_path, {"a.js": "javascript"}, options, output)
     assert result["status"] == "pass", result
     assert (tmp_path / "a.js").read_text() == "export const value=1;\n"
+    assert links == [True]
 
 
 def test_gitignored_source_still_checked_for_duplicates(tmp_path):

@@ -104,7 +104,7 @@ def test_yaml_sequences_keep_paths_and_lines():
 
 
 def test_adapter_reports_cpp_parse_failure_and_ini(tmp_path):
-    """部分 C++ 解析和未实现的配置格式均保留为错误。
+    """部分 C++ 解析保留错误，INI 缺注释保留参数诊断。
 
     Args:
         tmp_path: 独立源码及证据目录。
@@ -113,7 +113,11 @@ def test_adapter_reports_cpp_parse_failure_and_ini(tmp_path):
     (tmp_path / "a.ini").write_text("[a]\nx=1")
     result = parameter_docs(tmp_path, {"a.cpp": "cpp"}, {"paths": ["a.ini"]}, tmp_path)
     assert result["status"] == "error"
-    assert {r["file"] for r in result["unparsed"]} == {"a.cpp", "a.ini"}
+    assert {r["file"] for r in result["unparsed"]} == {"a.cpp"}
+    assert any(
+        r["file"] == "a.ini" and r["rule"] == "CONFIG-PARAM-DOC"
+        for r in result["findings"]
+    )
 
 
 def test_adapter_rejects_missing_paths_and_empty_scope(tmp_path):

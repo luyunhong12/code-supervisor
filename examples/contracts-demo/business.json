@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "normal",
+      "description": "验证库存扣减边界。",
+      "input": {
+        "stock": 3,
+        "amount": 1
+      },
+      "assertions": [
+        {
+          "path": "/stock",
+          "operator": "eq",
+          "expected": 2
+        },
+        {
+          "path": "/stock",
+          "operator": "min",
+          "expected": 0
+        }
+      ]
+    },
+    {
+      "id": "empty",
+      "description": "验证库存扣减边界。",
+      "input": {
+        "stock": 0,
+        "amount": 0
+      },
+      "assertions": [
+        {
+          "path": "/stock",
+          "operator": "eq",
+          "expected": 0
+        },
+        {
+          "path": "/stock",
+          "operator": "min",
+          "expected": 0
+        }
+      ]
+    },
+    {
+      "id": "oversell",
+      "description": "验证库存扣减边界。",
+      "input": {
+        "stock": 3,
+        "amount": 4
+      },
+      "assertions": [
+        {
+          "path": "/stock",
+          "operator": "eq",
+          "expected": 3
+        },
+        {
+          "path": "/stock",
+          "operator": "min",
+          "expected": 0
+        }
+      ]
+    },
+    {
+      "id": "negative",
+      "description": "验证库存扣减边界。",
+      "input": {
+        "stock": 3,
+        "amount": -1
+      },
+      "assertions": [
+        {
+          "path": "/stock",
+          "operator": "eq",
+          "expected": 3
+        },
+        {
+          "path": "/stock",
+          "operator": "min",
+          "expected": 0
+        }
+      ]
+    }
+  ]
+}

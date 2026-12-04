@@ -13,6 +13,7 @@ BASE = {
     "c8": "12.0.0",
     "jscpd": "4.3.0",
     "typescript": "5.9.3",
+    "@typescript-eslint/parser": "8.74.0",
     "@types/node": "24.19.4",
     "dependency-cruiser": "18.9.0",
     "@stryker-mutator/core": "10.1.1",
@@ -25,6 +26,7 @@ FRAMEWORK = {
 }
 VUE = {
     "vue-eslint-parser": "10.5.1",
+    "@vue/compiler-sfc": "3.5.47",
     "eslint-plugin-vue": "10.13.0",
     "vue-tsc": "3.3.14",
     "@vitejs/plugin-vue": "6.1.1",
@@ -64,7 +66,15 @@ def detect_language(project):
         return "vue"
     if "react" in dependencies:
         return "react"
-    return "javascript"
+    from .config import discover
+
+    source = ["src"] if (project / "src").is_dir() else ["."]
+    names = discover(project, dict(source=source, exclude=[]))
+    return (
+        "typescript"
+        if any(name.endswith((".ts", ".tsx", ".mts", ".cts")) for name in names)
+        else "javascript"
+    )
 
 
 def packages(language):
@@ -248,7 +258,7 @@ def toolchain_identity(project):
     import importlib.metadata
 
     result = {}
-    for name in ("black", "ruff", "coverage", "tree-sitter-cpp"):
+    for name in ("black", "ruff", "coverage", "tree-sitter-cpp", "tomlkit"):
         try:
             result[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
@@ -271,10 +281,10 @@ def scaffold_frontend(project, language):
         project: 工程目录。
         language: JavaScript、Vue 或 React 模板类型。
     """
-    imports = "import js from '@eslint/js';\nimport globals from 'globals';\n"
+    imports = "import tsParser from '@typescript-eslint/parser';\nimport js from '@eslint/js';\nimport globals from 'globals';\n"
     entries = [
         "js.configs.recommended",
-        "{ files: ['**/*.{js,mjs,cjs,jsx,vue}'], languageOptions: { globals: { ...globals.browser, ...globals.node } }, rules: { eqeqeq: ['error', 'always'], 'no-eval': 'error', 'no-var': 'error', 'prefer-const': 'error' } }",
+        "{ files: ['**/*.{js,mjs,cjs,jsx,vue,ts,mts,cts,tsx}'], languageOptions: { globals: { ...globals.browser, ...globals.node } }, rules: { eqeqeq: ['error', 'always'], 'no-eval': 'error', 'no-var': 'error', 'prefer-const': 'error' } }",
     ]
     if language == "vue":
         imports += "import vue from 'eslint-plugin-vue';\n"
@@ -283,10 +293,17 @@ def scaffold_frontend(project, language):
         imports += "import react from 'eslint-plugin-react';\nimport hooks from 'eslint-plugin-react-hooks';\n"
         entries.extend(
             [
-                "{ ...react.configs.flat.recommended, files: ['**/*.jsx'], settings: { react: { version: 'detect' } } }",
-                "{ ...react.configs.flat['jsx-runtime'], files: ['**/*.jsx'] }",
-                "{ ...hooks.configs.flat.recommended, files: ['**/*.{js,mjs,jsx}'] }",
+                "{ ...react.configs.flat.recommended, files: ['**/*.{jsx,tsx}'], settings: { react: { version: 'detect' } } }",
+                "{ ...react.configs.flat['jsx-runtime'], files: ['**/*.{jsx,tsx}'] }",
+                "{ ...hooks.configs.flat.recommended, files: ['**/*.{js,mjs,jsx,ts,mts,tsx}'] }",
             ]
+        )
+    entries.append(
+        "{ files: ['**/*.{ts,mts,cts,tsx}'], languageOptions: { parser: tsParser }, rules: { 'no-undef': 'off', 'no-unused-vars': 'off' } }"
+    )
+    if language == "vue":
+        entries.append(
+            "{ files: ['**/*.vue'], languageOptions: { parserOptions: { parser: tsParser } } }"
         )
     if not any(
         (project / name).exists()
@@ -322,7 +339,17 @@ def scaffold_frontend(project, language):
                 jsx="react-jsx",
                 skipLibCheck=True,
             ),
-            include=["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx", "**/*.vue"],
+            include=[
+                "**/*.js",
+                "**/*.mjs",
+                "**/*.cjs",
+                "**/*.jsx",
+                "**/*.vue",
+                "**/*.ts",
+                "**/*.mts",
+                "**/*.cts",
+                "**/*.tsx",
+            ],
             exclude=["node_modules", "dist", "coverage", ".generated"],
         )
         with (project / "tsconfig.json").open("x") as stream:

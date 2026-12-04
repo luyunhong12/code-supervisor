@@ -1,0 +1,16 @@
+version=1
+name="contracts-demo"
+source=["src"]
+checks=["frontend-docs", "parameter-docs", "runtime-dependencies", "business-contracts"]
+[settings.runtime-dependencies]
+inputs=["src", "package.json"]
+architecture="architecture.json"
+[settings.runtime-dependencies.scenarios]
+stock=["src/main.mjs", "stock"]
+[settings.business-contracts]
+inputs=["src", "tests", "package.json"]
+contract="business.json"
+argv=["node", "tests/business.mjs", "{request}", "{report}"]
+
+[settings.parameter-docs]
+paths=["settings.toml", "settings.ini"]

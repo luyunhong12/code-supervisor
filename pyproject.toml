@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "code-supervisor-local"
-version = "0.3.1"
+version = "0.4.0"
 readme = "README.md"
 description = "跨项目中文代码督导：Python/C++/JavaScript/Vue/React 规则与证据报告"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/*.txt"]
 requires-python = ">=3.11"
-dependencies = ["black==26.10.1", "ruff==0.14.3", "PyYAML==6.0.3", "packaging==26.3"]
+dependencies = ["black==26.10.1", "ruff==0.14.3", "PyYAML==6.0.3", "packaging==26.3", "tomlkit==0.15.3"]
 
 [project.scripts]
 supervisor = "code_supervisor.cli:main"

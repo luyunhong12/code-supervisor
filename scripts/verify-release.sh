@@ -27,7 +27,7 @@ import os
 import sys
 import code_supervisor
 assert Path(code_supervisor.__file__).is_relative_to(Path(sys.prefix)), code_supervisor.__file__
-for name in ('frontend_docs.mjs', 'frontend_quality.mjs'):
+for name in ('frontend_docs.mjs', 'frontend_quality.mjs', 'typescript_docs.mjs', 'runtime_trace.mjs'):
     assert files('code_supervisor').joinpath(name).is_file(), name
 subprocess.run([sys.executable, '-m', 'code_supervisor.cli', '--version'], check=True)
 project = Path('smoke').resolve()
@@ -44,7 +44,18 @@ frontend.mkdir()
 (frontend / 'supervisor.toml').write_text('version=1\nchecks=["frontend-docs"]\n')
 done = subprocess.run([sys.executable, '-m', 'code_supervisor.cli', 'check', str(frontend), '--run-commands'])
 assert done.returncode == 1, done.returncode
-print('干净安装、Python/前端规则实际执行和失败退出码验证通过')
+(frontend / 'bad.mjs').unlink()
+(frontend / 'bad.ts').write_text('export function undocumented(value: string): string { return value; }\n')
+done = subprocess.run([sys.executable, '-m', 'code_supervisor.cli', 'check', str(frontend), '--run-commands'])
+assert done.returncode == 1, done.returncode
+(frontend / 'bad.ts').unlink()
+(frontend / 'settings.toml').write_text('[service]\nport=80\n')
+(frontend / 'supervisor.toml').write_text('version=1\nsource=["settings.toml"]\nchecks=["parameter-docs"]\n[settings.parameter-docs]\npaths=["settings.toml"]\n')
+done = subprocess.run([sys.executable, '-m', 'code_supervisor.cli', 'check', str(frontend), '--run-commands'])
+assert done.returncode == 1, done.returncode
+(frontend / 'settings.toml').write_text('# 服务配置。\n[service]\n# 监听端口。\nport=80\n')
+subprocess.run([sys.executable, '-m', 'code_supervisor.cli', 'check', str(frontend), '--run-commands'], check=True)
+print('干净安装、Python/JS/TypeScript/TOML 规则实际执行和失败退出码验证通过')
 PY
 cp "$release_work"/dist/* "$release_output/"
 mkdir -p "$release_output/rebuilt"

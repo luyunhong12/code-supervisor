@@ -118,6 +118,16 @@ def load(root, config_path):
         ):
             raise ValueError("required 各模式须为非空名称列表")
     validate_settings(cfg.setdefault("settings", {}))
+    for name, key in [
+        ("runtime-dependencies", "architecture"),
+        ("business-contracts", "contract"),
+    ]:
+        value = cfg["settings"].get(name, {}).get(key)
+        if value is not None:
+            if not inside(root, value).is_file():
+                raise ValueError(f"{name} 规范文件不存在：{value}")
+            if value not in cfg["policy"]:
+                cfg["policy"].append(value)
     if len(cfg["checks"]) != len(set(cfg["checks"])):
         raise ValueError("checks 不得重复")
     if set(ids) & set(cfg["checks"]):

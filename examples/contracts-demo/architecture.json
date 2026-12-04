@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "layers": [
+    {
+      "id": "app",
+      "description": "入口层。",
+      "allow": [
+        "domain"
+      ],
+      "external": []
+    },
+    {
+      "id": "domain",
+      "description": "领域规则。",
+      "allow": [],
+      "external": []
+    }
+  ],
+  "modules": [
+    {
+      "path": "src/main.mjs",
+      "layer": "app",
+      "responsibility": "加载库存模块。"
+    },
+    {
+      "path": "src/stock.ts",
+      "layer": "domain",
+      "responsibility": "验证扣减约束。"
+    }
+  ]
+}

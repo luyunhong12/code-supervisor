@@ -60,3 +60,4 @@ typing_extensions==4.16.0
 urllib3==2.8.0
 
 pytokens==0.4.1
+tomlkit==0.15.3

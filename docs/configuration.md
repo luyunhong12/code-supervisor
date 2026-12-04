@@ -216,7 +216,7 @@ paths = ["models"]
 
 目录识别 `.xml/.sdf/.urdf/.xacro/.world/.launch`；只按 XML 文本解析，
 不会执行 Xacro 宏、ROS launch 或外部实体。`.launch.py` 按 Python 检查。
-空扫描与无法解析的配置不能通过。TOML/INI 仍会明确报告未实现。
+空扫描与无法解析的配置不能通过。TOML/INI 会严格解析并逐项检查中文参数说明，详见 [TypeScript 与配置注释](typescript-standard.md)。
 
 ### 历史对比
 

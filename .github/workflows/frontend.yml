@@ -21,14 +21,19 @@ jobs:
           cache-dependency-path: examples/frontend-demo/package-lock.json
       - run: bash scripts/bootstrap.sh frontend
       - run: npm audit --audit-level=info
-      - run: .venv/bin/python -m pytest -q -p no:cacheprovider tests/test_frontend.py tests/test_frontend_docs.py tests/test_frontend_quality.py tests/test_architecture.py tests/test_onboarding.py tests/test_exceptions.py tests/test_policy_compare.py tests/test_remediation_contracts.py tests/test_remediation_tools.py
+      - run: .venv/bin/python -m pytest -q -p no:cacheprovider tests/test_frontend.py tests/test_frontend_docs.py tests/test_frontend_quality.py tests/test_architecture.py tests/test_onboarding.py tests/test_exceptions.py tests/test_policy_compare.py tests/test_remediation_contracts.py tests/test_remediation_tools.py tests/test_typescript_docs.py tests/test_structured_docs.py tests/test_runtime_contracts.py
+      - run: ln -s ../../node_modules examples/contracts-demo/node_modules
+      - run: .venv/bin/supervisor check examples/contracts-demo --profile deep --run-commands
       - run: .venv/bin/supervisor check examples/frontend-demo --profile deep --run-commands
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           include-hidden-files: true
           name: frontend-evidence
-          path: examples/frontend-demo/.generated/supervisor/
+          path: |
+            examples/frontend-demo/.generated/supervisor/
+            examples/contracts-demo/.generated/supervisor/
+            !examples/**/node_modules/**
   release:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

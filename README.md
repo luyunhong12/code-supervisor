@@ -92,6 +92,8 @@ XML 标准注释规范见 [代码规范](docs/coding-standard.md#91-xml-标准�
 
 ## 前端接入与工程生命周期
 
-0.3.1 支持 JS/Vue/React 的安装计划、框架初始化、环境诊断、前端 CI、精确诊断例外及干净发布包验证。
+0.4.0 支持 JS/Vue/React 的安装计划、框架初始化、环境诊断、前端 CI、精确诊断例外及干净发布包验证。
 命令、迁移行为和例外格式见 [工具生命周期](docs/tool-lifecycle.md)。
 当前实测结果以 [VALIDATION.md](VALIDATION.md) 为准，历史通过记录不代表新版本已通过所有门禁。
+
+TypeScript/TSX、Vue 类型注释及 TOML/INI 参数说明见 [注释规范](docs/typescript-standard.md)；运行时动态依赖与业务场景断言见 [运行时契约](docs/runtime-contracts.md)。

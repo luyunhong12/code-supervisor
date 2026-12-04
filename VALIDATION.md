@@ -1,41 +1,51 @@
-# 当前验证状态：0.3.1
+# 当前验证状态：0.4.0
 
-更新日期：2026-12-05（Asia/Shanghai）。本轮剩余变异、测试与依赖修复已完成，已同步正式项目，配置范围内的全部检查通过。规则集为 2026.12.2。
+更新日期：2026-12-05（Asia/Shanghai）；规则集 2026.12.3。本轮 TypeScript 注释、TOML/INI 参数说明、动态依赖和业务契约检查已接入，正式目录的本地验证全部通过。
 
 ## 验证结果
 
 | 检查 | 结果 |
 | --- | --- |
-| 完整回归测试 | 797 项通过，比前一轮增加 146 项；各深度分组均再次执行完整套件及独立覆盖率基线 |
-| 工具自身完整 Python 变异 | 1165 / 1165 检出；存活、未覆盖、执行错误、无效、预算耗尽均为 0 |
-| 文档、逐参数说明、Black、Ruff | 所有深度分组及正式项目 full 检查通过 |
-| 前端示例深度检查 | JS/Vue/React 文档、复杂度、重复、类型、架构边界、覆盖率、依赖审计、变异检查全部通过 |
+| 完整回归 | 955 项通过，比 0.3.1 增加 158 项；正式目录再次通过 |
+| 全部核心 Python 变异候选 | 1308 / 1308 检出；最终存活、未覆盖、执行错误、无效、预算耗尽均为 0 |
+| 自身文档、逐参数说明、Black、Ruff | 通过 |
+| 前端示例 deep | 文档、复杂度、重复、类型、依赖边界、覆盖率、依赖审计和变异全部通过 |
 | 前端示例覆盖率 | 行、分支、函数、语句均为 100% |
-| 前端示例变异 | 17 / 17 检出，分数及最低门槛均为 100% |
-| Python、C++ 示例 | 两类完整 deep 检查通过，正式安装后再次通过 |
-| Python 依赖 | Black 26.10.1、pytest 9.0.3；完整锁文件审计 0 已知漏洞，pip check 通过 |
-| npm 依赖 | 根工具链、前端示例、C++ 辅助工具三份锁文件均为 0 已知漏洞 |
-| 全新前端安装 | bootstrap frontend 成功；CI 等价清单 309 项测试通过；示例 deep 与 pip check 通过 |
-| 发布验证 | wheel/sdist 构建、twine 严格检查、从 sdist 重建 wheel、源码树外干净安装与实际 Python/前端失败退出码验证均通过 |
-| 同步完整性 | 同步前校验正式文件未被另行修改；同步后及正式复测后源码哈希与已验证副本一致 |
+| 前端示例变异 | 17 / 17 检出，分数与最低门槛均为 100% |
+| Python / C++ 示例 deep | 两类完整检查通过，正式目录再次通过 |
+| 新契约示例 deep | TypeScript、TOML/INI 注释、真实动态加载边界及四个库存业务用例通过 |
+| Python 依赖 | 完整锁文件审计 0 已知漏洞；pip check 通过 |
+| npm 依赖 | 根工具链、前端示例、C++ 辅助工具三份锁文件审计均为 0 已知漏洞 |
+| 全新前端环境 | 仅安装 frontend 依赖，CI 等价清单 467 项测试通过 |
+| 发布验证 | wheel/sdist 构建、twine 严格检查、从源码包重建、源码树外干净安装、Python/JS/TypeScript/TOML 实际规则及失败退出码验证通过 |
+| 正式同步 | 同步前核对无并发修改，保留原文件备份；正式复验后全部扫描源码哈希与最终验证快照一致 |
 
-## 存活变异复核与范围
+## 变异复核方式
 
-原先的 104 个存活和 16 个未覆盖项通过补充边界测试、真实工具测试及等价代码简化处理。没有添加豁免、排除核心模块或降低门槛。
+原有 22 个核心 Python 模块和维护脚本全部保留，另纳入 structured_docs.py、runtime_contracts.py，共 24 个目标。没有降低门槛、排除核心模块或添加例外。
 
-本轮仍覆盖同一组 22 个核心 Python 模块与维护脚本。候选数由 1172 变为 1165：安装器安全覆盖规则带来净增 5 个候选，前端适配器移除冗余选项减少 1 个，C++ 兼容逻辑以等价 AST 形状匹配改写减少 11 个。逐文件前后范围见候选复核记录。
+完整 1308 个候选先分为四个互不重叠的集合，每组执行全部 950 项测试与独立覆盖率基线；结果为 1307 个检出、1 个存活。存活项揭示 Vue 初始化模板缺少真实 TypeScript 解析回归。
 
-完整变异在隔离副本按四个互不重叠的模块集合运行，每组保留全部 797 项测试。汇总核对原版生成器的全部候选 ID、源码、规范、版本与工具链哈希。正式项目同步后再次运行 full、三类示例 deep、全部依赖审计和发布验证，并核对源码与该深度证据完全一致。中断及修复前失败轮次不计入最终结果。
+随后仅追加 5 项 Vue 回归测试，并修复 TypeScript 前端检查器对本地别名、继承和循环引用的完整性判定。初始化、前端注释、参数文档三个受影响 Python 适配器的全部 203 个候选，使用完整 955 项测试重新执行，全部检出。所有 Python 生产源码、规范、工具链和候选集合保持一致；汇总明确核对唯一前端实现变更及测试追加差异，替换对应模块的复核记录，其余候选保留完整执行证据。正式目录再次执行全部 955 项回归。
 
-Shell 脚本由语法检查和实际安装／发布流程验证；前端 .mjs 规则由前端测试及示例验证。Python 变异数量不代表这些文件也执行了同一种变异分析。CI 配置已更新并在本地执行等价流程；未将本地结果表述为远端 GitHub Actions 的运行记录。发布包已构建验证，未上传注册表。
+[汇总脚本](.generated/expansion-0.4.0/aggregate-verification.py)核对完整候选 ID 集合、重复项、结果、源码哈希、规范及工具链一致性。中断和探索轮次不计入最终通过结果；首次完整运行的存活记录保留，不改写历史证据。
+
+Shell 安装／发布流程经语法及实际执行验证；前端 .mjs 检查器经真实前端测试验证。Python 变异数量不表示这些非 Python 文件也执行了同一种变异分析。
+
+## 本次功能与边界
+
+- [TypeScript 与配置注释](docs/typescript-standard.md)：支持 TS/TSX、Vue TypeScript、本地类型别名和继承；不能展开的外部成员和循环引用明确失败。原生类型不要求重复写 JSDoc 类型。
+- [动态依赖与业务契约](docs/runtime-contracts.md)：Node 内置采集实际 import/require/createRequire 解析边，复用模块分类及层边界规则；其他执行环境通过完整报告接口接入。业务条件由工具根据实际输出计算。
+- 动态检查只覆盖已执行场景；内置 Node 收集器不声称覆盖浏览器、子进程或 Worker。业务契约必须由项目明确填写，不自动推断未声明需求，也不证明全部业务正确。
+- 修复项目外报告目录的类型依赖和 Stryker 依赖解析；核心 CI 显式传递隔离测试所需的前端依赖目录，新契约示例接入前端 CI 并归档报告。
 
 ## 证据
 
-- [完整变异汇总](.generated/self-check/20261204T170752Z/summary.json)与[全部变异记录](.generated/self-check/20261204T170752Z/mutator.json)。原始报告保留隔离路径；[归档路径映射](.generated/remediation-20261205/archived-reports.json)可定位正式项目内副本。
-- [逐文件候选范围复核](.generated/remediation-20261205/candidate-scope-review.json)。
-- [正式项目完整检查](.generated/remediation-20261205/full.log)、[前端 deep](.generated/remediation-20261205/frontend-deep.log)、[Python deep](.generated/remediation-20261205/python-deep.log)、[C++ deep](.generated/remediation-20261205/cpp-deep.log)。
-- [Python 审计](.generated/remediation-20261205/python-audit.json)、[npm 根审计](.generated/remediation-20261205/audit-node-root.log)、[npm 示例审计](.generated/remediation-20261205/audit-node-demo.log)、[npm 辅助工具审计](.generated/remediation-20261205/audit-node-tools.log)。
-- [全新前端测试](.generated/remediation-20261205/remediation-fresh-frontend-tests.log)与[全新前端 deep](.generated/remediation-20261205/remediation-fresh-frontend-deep.log)。
-- [正式发布验证日志](.generated/remediation-20261205/release.log)；发布包及 SHA256SUMS 位于 `.generated/release/0.3.1/`。
-- [同步及哈希记录](.generated/remediation-20261205/sync-result.json)；原文件备份位于 `.generated/remediation-backup-20261205/`。
-- [修复说明](docs/remediation-20261205.md)；[0.3.0 历史失败记录](docs/validation-0.3.0-20261205.md)。
+- [完整候选最终汇总](.generated/expansion-0.4.0/summary.json)与[最终候选记录](.generated/expansion-0.4.0/mutator.json)。
+- [首次完整深度检查](.generated/expansion-0.4.0/initial-deep/summary.json)、[复核报告归档](.generated/expansion-0.4.0/vue-followup/)、[原始路径映射](.generated/expansion-0.4.0/archived-reports.json)。
+- [正式目录检查结果清单](.generated/expansion-0.4.0/formal-results.json)、[完整回归](.generated/expansion-0.4.0/full.log)、[前端 deep](.generated/expansion-0.4.0/frontend-deep.log)、[新契约示例](.generated/expansion-0.4.0/contracts-deep.log)。
+- [Python deep](.generated/expansion-0.4.0/python-deep.log)、[C++ deep](.generated/expansion-0.4.0/cpp-deep.log)、[全新前端测试](.generated/expansion-0.4.0/fresh-frontend.log)。
+- [Python 审计](.generated/expansion-0.4.0/python-audit.log)、[npm 根](.generated/expansion-0.4.0/npm-root.log)、[npm 示例](.generated/expansion-0.4.0/npm-demo.log)、[npm 辅助工具](.generated/expansion-0.4.0/npm-tools.log)。
+- [正式发布验证](.generated/expansion-0.4.0/release.log)；产物及 SHA256SUMS 位于 `.generated/release/0.4.0/`，未上传包注册表。
+
+本页记录本地已完成验证。远端 CI 的独立状态以相应提交的 GitHub Actions 记录为准，不将本地结果冒充远端运行结果。

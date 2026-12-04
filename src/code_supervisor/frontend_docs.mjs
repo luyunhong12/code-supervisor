@@ -1,4 +1,5 @@
 /** @file 执行独立的 JavaScript 文档检查，不继承项目关闭规则或自动修复设置。 */
+import { typescriptDocs } from "./typescript_docs.mjs";
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, extname } from "node:path";
@@ -310,10 +311,24 @@ const results = [];
 for (const file of manifest.files) {
   try {
     const suffix = extname(file);
-    if ([".ts", ".tsx", ".mts", ".cts"].includes(suffix))
-      throw new Error(
-        "本规则集面向 JavaScript；TypeScript 注释检查需单独配置，不能计为通过。",
-      );
+    const content = readFileSync(resolve(manifest.root, file), "utf8");
+    if ([".ts", ".tsx", ".mts", ".cts"].includes(suffix)) {
+      results.push({file, messages: typescriptDocs(manifest.root, file, content, manifest.parametersOnly)});
+      continue;
+    }
+    if (suffix === ".vue" && /<script\b[^>]*\blang\s*=\s*['"]tsx?['"]/u.test(content)) {
+      const {parse: parseSfc} = requireProject("@vue/compiler-sfc");
+      const {descriptor, errors} = parseSfc(content, {filename: file});
+      if (errors.length) throw new Error(errors.map(e => e.message || e).join("; "));
+      const messages = [];
+      for (const block of [descriptor.script, descriptor.scriptSetup].filter(Boolean)) {
+        if (block.src || !["ts", "tsx"].includes(block.lang)) throw new Error("Vue TypeScript 文档检查不接受外部或混合语言脚本");
+        messages.push(...typescriptDocs(manifest.root, file + "." + block.lang, block.content,
+          manifest.parametersOnly, block.loc.start.line - 1, /^\s*<!--[\s\S]*?[\u4e00-\u9fff][\s\S]*?-->/u.test(content)));
+      }
+      results.push({file, messages});
+      continue;
+    }
     const parser =
       suffix === ".vue"
         ? requireProject("vue-eslint-parser")

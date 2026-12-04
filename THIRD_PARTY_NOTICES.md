@@ -17,7 +17,7 @@
 
 | 安装时获取的组件 | 对应许可证声明 |
 | --- | --- |
-| Black、Ruff、tree-sitter、tree-sitter-cpp、pytest、Pyright、Lizard、tree-sitter-language-pack、jscpd | MIT |
+| tomlkit、Black、Ruff、tree-sitter、tree-sitter-cpp、pytest、Pyright、Lizard、tree-sitter-language-pack、jscpd | MIT |
 | coverage、Bandit、detect-secrets、pip-audit、edn-format | Apache-2.0 |
 | Hypothesis | MPL-2.0 |
 | gcovr | BSD-3-Clause |

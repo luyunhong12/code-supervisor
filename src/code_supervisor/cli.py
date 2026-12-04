@@ -330,7 +330,16 @@ def main():
     environment = sub.add_parser("doctor", help="检查工具安装情况")
     environment.add_argument(
         "--language",
-        choices=("python", "cpp", "all", "javascript", "vue", "react", "frontend"),
+        choices=(
+            "python",
+            "cpp",
+            "all",
+            "javascript",
+            "typescript",
+            "vue",
+            "react",
+            "frontend",
+        ),
         default="all",
     )
     environment.add_argument("--project", type=Path, default=Path.cwd())
@@ -338,7 +347,7 @@ def main():
     setup.add_argument("project", type=Path)
     setup.add_argument(
         "--language",
-        choices=("javascript", "vue", "react", "frontend"),
+        choices=("javascript", "typescript", "vue", "react", "frontend"),
         default="javascript",
     )
     setup.add_argument("--install", action="store_true")
@@ -354,7 +363,16 @@ def main():
     init.add_argument("project", type=Path)
     init.add_argument(
         "--language",
-        choices=("auto", "python", "cpp", "all", "javascript", "vue", "react"),
+        choices=(
+            "auto",
+            "python",
+            "cpp",
+            "all",
+            "javascript",
+            "typescript",
+            "vue",
+            "react",
+        ),
         default="auto",
     )
     run = sub.add_parser("check", help="检查源码并输出证据")
@@ -372,7 +390,13 @@ def main():
         if args.action == "setup":
             return setup_frontend(args.project.resolve(), args.language, args.install)
         if args.action == "doctor":
-            if args.language in {"javascript", "vue", "react", "frontend"}:
+            if args.language in {
+                "javascript",
+                "typescript",
+                "vue",
+                "react",
+                "frontend",
+            }:
                 return frontend_doctor(args.project.resolve(), args.language)
             return doctor(args.language)
         if args.action == "compare":
@@ -403,10 +427,10 @@ def main():
                 )
                 stream.write(
                     frontend_template(args.project, language)
-                    if language in {"javascript", "vue", "react"}
+                    if language in {"javascript", "typescript", "vue", "react"}
                     else TEMPLATE
                 )
-            if language in {"javascript", "vue", "react"}:
+            if language in {"javascript", "typescript", "vue", "react"}:
                 scaffold_frontend(args.project, language)
             print("已创建 supervisor.toml，请确认扫描范围及测试命令。")
             return 0

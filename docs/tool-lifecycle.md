@@ -36,7 +36,7 @@ doctor 为离线安装诊断，显示实际版本与已验证版本；不代替�
 请把 ESLint、TypeScript、Vitest 等实际使用的规则配置及其引用文件列入 supervisor.policy；未声明的外部配置变化不属于比较证据。
 `--fail-on-new` 返回：0 无新增且可验证，1 有新增，2 范围不可比、无效快照或未完成检查。
 0 只代表增量门禁通过，并不表示历史存量问题不存在。常规 check 仍独立执行。
-版本 0.3.0 新增 rule_set_version/toolchain 字段，TOML version 仍为 1；当前 0.3.1 的规则集版本为 2026.12.2。
+版本 0.3.0 新增 rule_set_version/toolchain 字段，TOML version 仍为 1；当前 0.4.0 的规则集版本为 2026.12.3。
 
 ## 例外管理
 

@@ -6,8 +6,8 @@ cd "$supervisor_root"
 unset PYTHONPATH
 language="${1:-all}"
 case "$language" in
-    python|cpp|all|frontend|javascript|vue|react) ;;
-    *) echo "用法：bash scripts/bootstrap.sh [python|cpp|all|frontend|javascript|vue|react]" >&2; exit 2 ;;
+    python|cpp|all|frontend|javascript|typescript|vue|react) ;;
+    *) echo "用法：bash scripts/bootstrap.sh [python|cpp|all|frontend|javascript|typescript|vue|react]" >&2; exit 2 ;;
 esac
 python3 -m venv .venv
 if [[ "$language" == all ]]; then

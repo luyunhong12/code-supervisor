@@ -38,6 +38,20 @@ REGISTRY = {
     "cpp-complexity": ("native", "cpp_complexity", "cpp", "full", False),
     "cpp-duplicates": ("native", "cpp_duplicates", "cpp", "full", False),
     "cpp-mutation": ("native", "cpp_mutation", "cpp", "deep", True),
+    "runtime-dependencies": (
+        "runtime_contracts",
+        "runtime_dependencies",
+        None,
+        "deep",
+        True,
+    ),
+    "business-contracts": (
+        "runtime_contracts",
+        "business_contracts",
+        None,
+        "full",
+        True,
+    ),
     "acceptance": ("acceptance", "acceptance", None, "full", True),
 }
 COMMON = {"profile", "timeout", "files"}
@@ -93,6 +107,8 @@ OPTIONS = {
     "cpp-complexity": {"threshold"},
     "cpp-duplicates": {"min_lines", "min_tokens"},
     "cpp-mutation": NATIVE | {"max_mutants"},
+    "runtime-dependencies": {"inputs", "runner", "scenarios", "architecture"},
+    "business-contracts": {"inputs", "argv", "contract"},
     "acceptance": {"inputs", "argv", "report", "limits"},
 }
 
@@ -108,6 +124,27 @@ def validate_settings(settings):
     for name, options in settings.items():
         if not isinstance(options, dict) or set(options) - (COMMON | OPTIONS[name]):
             raise ValueError(f"{name} 含未知设置项")
+        if name == "runtime-dependencies":
+            if options.get("runner", "node") not in {"node", "report"}:
+                raise ValueError("runtime-dependencies.runner 无效")
+            scenarios = options.get("scenarios")
+            if (
+                not isinstance(scenarios, dict)
+                or not scenarios
+                or any(
+                    not isinstance(key, str)
+                    or not key.strip()
+                    or not isinstance(value, list)
+                    or not value
+                    or any(not isinstance(arg, str) or not arg for arg in value)
+                    for key, value in scenarios.items()
+                )
+            ):
+                raise ValueError("scenarios 必须为场景标识到非空 argv 的映射")
+        if name in {"runtime-dependencies", "business-contracts"}:
+            key = "architecture" if name == "runtime-dependencies" else "contract"
+            if not isinstance(options.get(key), str) or not options[key].strip():
+                raise ValueError(f"{name}.{key} 必须为非空规范路径")
         if name.startswith("js-"):
             for key in (
                 "complexity",
