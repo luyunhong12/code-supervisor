@@ -11,5 +11,5 @@ dist/
 .coverage*
 
 # Frontend dependencies and machine-local editor settings
-node_modules/
+node_modules
 .vscode/
