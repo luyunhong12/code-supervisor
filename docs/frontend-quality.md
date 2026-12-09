@@ -67,6 +67,7 @@ max_callbacks = 3
 min_lines = 5
 min_tokens = 50
 maximum = 5
+threshold = 100  # jscpd 报告阈值，不影响是否通过；maximum 控制通过门槛
 ```
 
 复杂度使用固定独立 ESLint 规则，不接受源码 eslint-disable 绕过。

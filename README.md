@@ -26,6 +26,19 @@ bash scripts/bootstrap.sh
 
 最后一条命令会按[示例配置](examples/python-demo/supervisor.toml)做快速检查。打开本次输出目录里的 **report.txt**，先看哪些项执行了，再看发现的问题。退出码 0 表示本次选定的检查通过，1 表示发现问题，2 表示执行出错或必需项未完成。需要程序读取或对比两次结果时，使用同目录下的 report.json。
 
+## 平台与依赖
+
+**已验证平台**：Ubuntu 24.04，Node.js 24.18.0，Python 3.12，CMake 3.28，GCC/G++ 14，Doxygen 1.9。
+
+**理论支持**：Python 3.11+（TOML 解析、类型注解）；C++ 工具链基于 CMake/CTest/GCC 通用约定，应支持其他现代 C++ 环境；前端基于 Node.js 生态，支持所有提供 ESLint、依赖等工具的 JavaScript/Vue/React 配置。
+
+**不同平台的已知问题**：
+- **macOS**：Doxygen 和 GCC/G++ 需通过 Homebrew 或 MacPorts 自行安装；尚未正式验证。
+- **Windows**：CMake、GCC/G++ 可通过 MSYS2 或 WSL2 使用；不支持原生 Windows MSVC 工具链。
+- **Node.js 版本**：要求 ^22.22.2 或 >=24.15.0；过旧版本的 npm/ESLint 可能有兼容性问题。工程本地 Node 版本由 package-lock.json 锁定，建议复现时用相同 Node 版本。
+
+遇到安装或环境问题，参考 [诊断手册](docs/tool-lifecycle.md) 或运行 `supervisor doctor` 检查工具链。
+
 ## 在自己的工程里使用
 
 在 Supervisor 仓库目录执行下面两步，将路径换成目标工程的实际路径：

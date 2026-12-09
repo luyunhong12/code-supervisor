@@ -138,7 +138,9 @@ def duplicates(root, files, options, output):
             # 已选源码必须全部扫描，不能被 jscpd 的默认体积上限排除。
             maxLines=max(1000, *(count + 1 for count in lines.values())),
             maxSize=f"{max(102400, *(len(d) + 1 for d in sizes.values()))}b",
-            threshold=100,
+            # jscpd 阈值：匹配百分比 >= threshold 的片段才被报告。
+            # 100 表示让 jscpd 报告所有重复，由 maximum 参数决定是否通过。
+            threshold=options.get("threshold", 100),
             reporters=["json"],
             output=str(output),
             gitignore=False,
