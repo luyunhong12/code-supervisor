@@ -54,13 +54,9 @@ bash scripts/bootstrap.sh
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
 | 配置检查范围、函数及配置参数注释、测试与构建 | [配置手册](docs/configuration.md) · [C++ 示例](examples/cpp-demo/supervisor.toml) |
-| 看一个 ROS/Gazebo 工程如何接入 | [车辆工程案例](docs/carriage-example.md) |
+| 检查 ROS/Gazebo 仿真注释、接入真实仿真验收 | [车辆工程案例与仿真检查说明](docs/carriage-example.md) |
 | 核对实际验证过哪些能力 | [当前验证状态](VALIDATION.md) |
 | 在 GitHub 上自动检查并保存报告 | [CI 工作流](.github/workflows/quality.yml) |
-
-## 许可证
-
-Supervisor 自有代码与文档采用 [MIT 许可证](LICENSE)。中文清单参考 ub-mode，保留原作者声明；各检测器保留各自的许可证。见[第三方来源与授权](THIRD_PARTY_NOTICES.md)。
 
 ## 按语言安装
 
@@ -97,3 +93,7 @@ XML 标准注释规范见 [代码规范](docs/coding-standard.md#91-xml-标准�
 当前实测结果以 [VALIDATION.md](VALIDATION.md) 为准，历史通过记录不代表新版本已通过所有门禁。
 
 TypeScript/TSX、Vue 类型注释及 TOML/INI 参数说明见 [注释规范](docs/typescript-standard.md)；运行时动态依赖与业务场景断言见 [运行时契约](docs/runtime-contracts.md)。
+
+## 许可证
+
+Supervisor 自有代码与文档采用 [MIT 许可证](LICENSE)。中文清单参考 ub-mode，保留原作者声明；各检测器保留各自的许可证。见[第三方来源与授权](THIRD_PARTY_NOTICES.md)。

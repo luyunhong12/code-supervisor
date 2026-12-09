@@ -126,12 +126,18 @@ def duplicates(root, files, options, output):
         output: 独立证据目录。
     """
     names = selection(root, files, options)
+    # 只按字节读取一次，避免非 UTF-8 文件在统计行数时抛出解码异常。
+    sizes = {n: (root / n).read_bytes() for n in names}
+    lines = {n: len(data.splitlines()) for n, data in sizes.items()}
     config = save(
         output,
         "jscpd-config",
         dict(
             minLines=options.get("min_lines", 5),
             minTokens=options.get("min_tokens", 50),
+            # 已选源码必须全部扫描，不能被 jscpd 的默认体积上限排除。
+            maxLines=max(1000, *(count + 1 for count in lines.values())),
+            maxSize=f"{max(102400, *(len(d) + 1 for d in sizes.values()))}b",
             threshold=100,
             reporters=["json"],
             output=str(output),
@@ -163,11 +169,7 @@ def duplicates(root, files, options, output):
         for fmt in data["statistics"]["formats"].values()
         for n in fmt["sources"]
     }
-    short = [
-        n
-        for n in names
-        if len((root / n).read_text().splitlines()) < options.get("min_lines", 5)
-    ]
+    short = [n for n in names if lines[n] < options.get("min_lines", 5)]
     if seen - set(names) or set(names) - seen - set(short):
         raise CheckError("重复检测漏扫非短文件或包含范围外文件")
     issues = []

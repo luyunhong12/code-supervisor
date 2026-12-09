@@ -344,6 +344,26 @@ def test_real_duplicates(node_project):
     assert result["findings"]
 
 
+def test_duplicates_scans_large_selected_sources(node_project):
+    """超过默认行数和字节上限的已选文件仍参与重复检测。
+
+    Args:
+        node_project: 具备本地工具的工程。
+    """
+    source = "// " + "边界" * 20000 + "\n" + "\n" * 1100
+    source += "export function sum(values) {\n let total = 0;\n for (const value of values) {\n total += value;\n }\n return total;\n}\n"
+    for name in ["large.js", "copy.js"]:
+        (node_project / name).write_text(source)
+    result = quality.duplicates(
+        node_project,
+        {"large.js": "javascript", "copy.js": "javascript"},
+        {"min_lines": 2, "min_tokens": 10, "maximum": 0},
+        node_project / "out",
+    )
+    assert result["status"] == "fail"
+    assert result["findings"]
+
+
 def test_real_cycle(node_project):
     """真实依赖图应检出循环引用。
 

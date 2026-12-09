@@ -71,4 +71,4 @@ Shell 安装/发布脚本通过调度测试、语法校验和实际执行验证�
 - [发布验证日志](.generated/release/verification.log)；同目录保存 wheel/sdist、重建 wheel 和 SHA256SUMS。
 - 修改前文件备份位于 `.generated/upgrade-backup-20261204/`。
 
-旧版 752 个变异全通过的记录已归档到 [2026-11-19 历史验证](docs/validation-20261119.md)，不得当作本版结果。
+旧版 752 个变异全通过的记录已归档到 [2026-11-19 历史验证](validation-20261119.md)，不得当作本版结果。
