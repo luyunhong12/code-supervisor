@@ -85,6 +85,8 @@ def test_main_propagates_status(repo, gate, monkeypatch, status):
     monkeypatch.chdir(repo)
     monkeypatch.setitem(gate["main"].__globals__, "check_snapshot", result)
     assert gate["main"]() == status
+    metadata = list((repo / ".generated/commit-gate").glob("*/index.json"))
+    assert len(metadata) == 1
 
 
 def test_index_changes_are_rejected(repo, gate, monkeypatch):
@@ -198,3 +200,277 @@ def test_real_commit_checks_staged_rules(repo, valid):
     )
     assert (done.returncode == 0) == valid, done.stdout + done.stderr
     assert source.read_text() == (bad if valid else good)
+
+
+def test_export_nested_executable_and_internal_link(repo, gate, tmp_path):
+    """导出嵌套文件、可执行位和内部链接，保持原始字节。
+
+    Args:
+        repo: 临时仓库。
+        gate: 门禁函数映射。
+        tmp_path: 临时目录。
+    """
+    source = repo / "nested/deeper/tool"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"#!/bin/sh\r\nexit 0\r\n")
+    source.chmod(0o755)
+    (repo / "link").symlink_to("source.py")
+    gate["git"](repo, "add", ".")
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    gate["export_index"](repo, snapshot, gate["git"](repo, "write-tree"))
+    copied = snapshot / "nested/deeper/tool"
+    assert copied.read_bytes() == source.read_bytes()
+    assert copied.stat().st_mode & 0o777 == 0o755
+    assert (snapshot / "source.py").stat().st_mode & 0o777 == 0o644
+    assert (snapshot / "link").is_symlink()
+    assert (snapshot / "link").read_bytes() == (snapshot / "source.py").read_bytes()
+
+
+@pytest.mark.parametrize("actual", ["1", "2"])
+def test_version_pin_is_enforced(tmp_path, gate, monkeypatch, actual):
+    """工具版本与暂存配置不一致时拒绝放行，其他依赖不误判。
+
+    Args:
+        tmp_path: 项目目录。
+        gate: 门禁函数映射。
+        monkeypatch: 依赖元数据替换器。
+        actual: 模拟的已安装工具版本。
+    """
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\ndependencies=["black==1", "other==3", "unpinned"]\n'
+        '[project.optional-dependencies]\ndev=["mypy==1"]\n'
+    )
+    calls = []
+
+    def version(name):
+        """仅查询应该检查的工具版本。
+
+        Args:
+            name: 依赖名称。
+        """
+        calls.append(name)
+        return actual
+
+    monkeypatch.setattr("importlib.metadata.version", version)
+    if actual == "1":
+        gate["verify_versions"](tmp_path)
+        assert calls == ["black", "mypy"]
+    else:
+        with pytest.raises(ValueError, match="black 需要"):
+            gate["verify_versions"](tmp_path)
+
+
+@pytest.mark.parametrize("outcomes", [(0, 0), (1,), (2,), (0, 1)])
+def test_snapshot_commands_propagate_failures(
+    repo, gate, tmp_path, monkeypatch, outcomes
+):
+    """检查器及类型检查失败不可吞掉，命令在隔离快照执行。
+
+    Args:
+        repo: 原仓库。
+        gate: 门禁函数映射。
+        tmp_path: 临时目录。
+        monkeypatch: 执行器替换器。
+        outcomes: 模拟的检查结果顺序。
+    """
+    from types import SimpleNamespace
+
+    (repo / "pyproject.toml").write_text(
+        "[project]\ndependencies=[]\n[project.optional-dependencies]\ndev=[]\n"
+    )
+    gate["git"](repo, "add", ".")
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    gate["export_index"](repo, snapshot, gate["git"](repo, "write-tree"))
+    for name in (
+        ".venv",
+        ".tools",
+        "node_modules",
+        "examples/frontend-demo/node_modules",
+    ):
+        (repo / name).mkdir(parents=True)
+    output = tmp_path / "reports"
+    calls = []
+
+    def run(command, cwd, env, check):
+        """模拟检查器返回值并验证执行边界。
+
+        Args:
+            command: 待执行命令。
+            cwd: 子进程目录。
+            env: 隔离环境。
+            check: 子进程错误处理开关。
+        """
+        assert cwd == snapshot and check is False
+        assert env["PYTHONPATH"] == str(snapshot / "src")
+        assert env["PYTHONDONTWRITEBYTECODE"] == "1"
+        assert not any(key.startswith("GIT_") for key in env)
+        calls.append(command)
+        return SimpleNamespace(returncode=outcomes[len(calls) - 1])
+
+    monkeypatch.setitem(
+        gate["check_snapshot"].__globals__,
+        "subprocess",
+        SimpleNamespace(run=run, check_output=subprocess.check_output),
+    )
+    assert gate["check_snapshot"](repo, snapshot, output) == outcomes[-1]
+    assert len(calls) == len(outcomes)
+    assert calls[0][1:5] == ["-m", "code_supervisor.cli", "check", str(snapshot)]
+    assert calls[0][5:] == [
+        "--profile",
+        "full",
+        "--run-commands",
+        "--output",
+        str(output),
+    ]
+    if len(calls) == 2:
+        assert calls[1][1:4] == ["-m", "mypy", "src/code_supervisor"]
+    assert (
+        snapshot / "examples/frontend-demo/node_modules"
+    ).resolve() == repo / "examples/frontend-demo/node_modules"
+
+
+@pytest.mark.parametrize("stage", [False, True])
+def test_snapshot_mutation_is_rejected(repo, gate, tmp_path, monkeypatch, stage):
+    """检查命令改写源码或索引，即使返回成功也不能放行。
+
+    Args:
+        repo: 原仓库。
+        gate: 门禁函数映射。
+        tmp_path: 临时目录。
+        monkeypatch: 执行器替换器。
+        stage: 是否同时暂存修改。
+    """
+    from types import SimpleNamespace
+
+    (repo / "pyproject.toml").write_text(
+        "[project]\ndependencies=[]\n[project.optional-dependencies]\ndev=[]\n"
+    )
+    gate["git"](repo, "add", ".")
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    gate["export_index"](repo, snapshot, gate["git"](repo, "write-tree"))
+
+    def run(*args, **kwargs):
+        """模拟工具改写快照。
+
+        Args:
+            args: 执行参数。
+            kwargs: 子进程选项。
+        """
+        (snapshot / "source.py").write_text("changed")
+        if stage:
+            gate["git"](snapshot, "add", ".")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setitem(
+        gate["check_snapshot"].__globals__,
+        "subprocess",
+        SimpleNamespace(run=run, check_output=subprocess.check_output),
+    )
+    with pytest.raises(ValueError, match="修改了快照"):
+        gate["check_snapshot"](repo, snapshot, tmp_path / "output")
+
+
+def test_progress_is_flushed_before_checks(repo, gate, monkeypatch):
+    """耗时检查启动前立即输出快照信息，避免用户误以为提交卡死。
+
+    Args:
+        repo: 原仓库。
+        gate: 门禁函数映射。
+        monkeypatch: 执行与输出替换器。
+    """
+    messages = []
+
+    def announce(message, **kwargs):
+        """记录检查开始提示的刷新标记。
+
+        Args:
+            message: 提示内容。
+            kwargs: 输出选项。
+        """
+        messages.append((message, kwargs.get("flush")))
+
+    def check(*args):
+        """检查开始时输出已完成刷新。
+
+        Args:
+            args: 检查执行参数。
+        """
+        assert len(messages) == 1 and messages[0][1] is True
+        assert "检查暂存快照" in messages[0][0]
+        return 0
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setitem(gate["main"].__globals__, "print", announce)
+    monkeypatch.setitem(gate["main"].__globals__, "check_snapshot", check)
+    assert gate["main"]() == 0
+
+
+@pytest.mark.parametrize("existing", ["absent", "directory", "broken-link"])
+def test_dependency_links_preserve_existing_paths(
+    repo, gate, tmp_path, monkeypatch, existing
+):
+    """依赖不存在时不造假链接，已有路径不覆盖，目录链接携带正确类型。
+
+    Args:
+        repo: 原仓库。
+        gate: 门禁函数映射。
+        tmp_path: 临时目录。
+        monkeypatch: 进程与链接替换器。
+        existing: 副本中的依赖路径状态。
+    """
+    from types import SimpleNamespace
+
+    (repo / "pyproject.toml").write_text(
+        "[project]\ndependencies=[]\n[project.optional-dependencies]\ndev=[]\n"
+    )
+    gate["git"](repo, "add", ".")
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    gate["export_index"](repo, snapshot, gate["git"](repo, "write-tree"))
+    (repo / ".tools").mkdir()
+    if existing == "directory":
+        (snapshot / ".tools").mkdir()
+        (snapshot / ".tools/keep").write_text("preserved")
+    elif existing == "broken-link":
+        (snapshot / ".tools").symlink_to("missing-tools")
+    real_link = Path.symlink_to
+
+    def link(path, target, target_is_directory=False):
+        """验证目录类型标记，确保 Windows 不创建文件类型链接。
+
+        Args:
+            path: 链接路径。
+            target: 依赖目录。
+            target_is_directory: 目标是否为目录。
+        """
+        assert target_is_directory is True
+        real_link(path, target, target_is_directory=target_is_directory)
+
+    def run(*args, **kwargs):
+        """模拟检查器成功退出。
+
+        Args:
+            args: 执行参数。
+            kwargs: 执行选项。
+        """
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(Path, "symlink_to", link)
+    monkeypatch.setitem(
+        gate["check_snapshot"].__globals__,
+        "subprocess",
+        SimpleNamespace(run=run, check_output=subprocess.check_output),
+    )
+    assert gate["check_snapshot"](repo, snapshot, tmp_path / "reports") == 0
+    assert not (snapshot / ".venv").exists() and not (snapshot / ".venv").is_symlink()
+    assert not (snapshot / "node_modules").is_symlink()
+    if existing == "directory":
+        assert not (snapshot / ".tools").is_symlink()
+        assert (snapshot / ".tools/keep").read_text() == "preserved"
+    elif existing == "broken-link":
+        assert (snapshot / ".tools").readlink() == Path("missing-tools")
+    else:
+        assert (snapshot / ".tools").resolve() == repo / ".tools"

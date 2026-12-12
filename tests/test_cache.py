@@ -264,3 +264,17 @@ def test_cache_persistence(tmp_path):
     cached = cache2.get("persist-key")
 
     assert cached == {"status": "pass"}
+
+
+@pytest.mark.parametrize("timestamp", [None, "", "not-a-date", 42])
+def test_invalid_cache_timestamp_is_not_reused(cache, timestamp):
+    """时间戳缺失或损坏的缓存不能作为有效检查证据复用。
+
+    Args:
+        cache: 缓存实例。
+        timestamp: 缺失、无效字符串或错误类型的时间戳。
+    """
+    cache.set("invalid", {"status": "pass"})
+    cache._metadata["invalid"]["timestamp"] = timestamp
+    assert cache.get("invalid") is None
+    assert "invalid" not in cache._metadata
