@@ -1,7 +1,6 @@
 """架构规则的集成测试、边界验证和诊断证据。"""
 
 import json
-from pathlib import Path
 
 import pytest
 

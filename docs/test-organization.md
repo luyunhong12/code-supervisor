@@ -101,7 +101,7 @@
 
 ## 文件大小分布
 
-```
+```text
 文件数按大小分类（行数）：
 
 < 100 行  (清晰职责)        : test_install_modes.py(83), test_policy_compare.py(117)
@@ -113,6 +113,7 @@
 ```
 
 **颜色编码**：
+
 - ✅ 绿：清晰职责，逻辑单一
 - 🟡 黄：中等规模，可以接受
 - 🔴 红：超大混合，应考虑拆分
@@ -124,6 +125,7 @@
 ### test_remediation_contracts.py (1271 行) 🔴
 
 **当前混合内容**：
+
 - 前端检查协议（lint, eslint, duplicate, coverage, audit, mutation）
 - 异常管理集成（exception_config, missing_exception, real_exception）
 - 架构规则集成（architecture_schema, architecture_diagnostic）
@@ -133,7 +135,8 @@
 - 类型检查集成（types_report, types_diagnostic）
 
 **拆分建议**：
-```
+
+```text
 test_frontend_contracts.py        ← lint, eslint, duplicate, coverage, audit, mutation
 test_exception_integration.py     ← exception_config, missing_exception, real_exception, ...
 test_architecture_integration.py  ← architecture_* 集成测试
@@ -143,6 +146,7 @@ test_cli_integration.py           ← cli_framework_detection, install_*, unicod
 ### test_runtime_contracts.py (863 行) 🔴
 
 **当前混合内容**：
+
 - 动态导入和 CommonJS（real_dynamic_import）
 - 运行时失败边界（runtime_real_failure_boundaries）
 - 业务规则验证（business_real_cases, business_condition）
@@ -150,7 +154,8 @@ test_cli_integration.py           ← cli_framework_detection, install_*, unicod
 - 名称和路径验证（names_reject, canonical_path）
 
 **拆分建议**：
-```
+
+```text
 test_business_contracts.py        ← 业务规则验证
 test_runtime_validation.py        ← 动态导入、失败边界、政策
 ```
@@ -158,6 +163,7 @@ test_runtime_validation.py        ← 动态导入、失败边界、政策
 ### test_tool_contracts.py (611 行) 🔴
 
 **当前混合内容**：
+
 - PyRight 类型检查（pyright_protocol）
 - Bandit 安全（bandit_errors）
 - npm 漏洞（vulnerability_protocol）
@@ -171,7 +177,8 @@ test_runtime_validation.py        ← 动态导入、失败边界、政策
 - C++ 重复（cpp_duplicate_protocol）
 
 **拆分建议**：
-```
+
+```text
 test_type_checking.py             ← pyright_protocol, types_*
 test_security_tools.py            ← bandit, vulnerability, secrets
 test_documentation_tools.py       ← doxygen_protocol
@@ -208,8 +215,8 @@ test_testing_tools.py             ← ctest_protocol, acceptance_contract
 ## 文件维护 checklist
 
 每季度审查一次：
+
 - [ ] 是否有超过 500 行的文件新增（应考虑拆分）
 - [ ] 是否有测试函数无法在 10 秒内运行（应优化或隔离）
 - [ ] 是否有被标记为 `@pytest.mark.slow` 的测试（应加入 CI 分离步骤）
 - [ ] 是否有重复的测试逻辑（应提取到 fixture）
-

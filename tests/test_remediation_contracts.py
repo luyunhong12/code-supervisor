@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from code_supervisor import cli, frontend, frontend_quality as quality, parameter_docs, reporting
+from code_supervisor import (
+    cli,
+    frontend,
+    frontend_quality as quality,
+    parameter_docs,
+    reporting,
+)
 from code_supervisor.tasks import CheckError
 
 

@@ -1,29 +1,13 @@
 repos:
-  # Code formatting
-  - repo: https://github.com/psf/black
-    rev: 24.1.1
+  - repo: local
     hooks:
-      - id: black
-        language_version: python3.12
-        exclude: ^tests/
-        args: [--line-length=100]
-
-  # Python linting
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.1.8
-    hooks:
-      - id: ruff
-        args: [--fix, --exit-zero]
-        exclude: ^tests/
-
-  # Type checking
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.7.1
-    hooks:
-      - id: mypy
-        args: [--ignore-missing-imports, --no-error-summary]
-        exclude: ^tests/
-        additional_dependencies: [types-toml]
+      - id: supervisor-staged
+        name: supervisor 暂存快照检查（full + mypy）
+        entry: .venv/bin/python scripts/check_staged.py
+        language: system
+        pass_filenames: false
+        always_run: true
+        require_serial: true
 
   # YAML formatting
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -39,11 +23,11 @@ repos:
       - id: detect-private-key
 
   # Markdown formatting
-  - repo: https://github.com/markdownlint/markdownlint
-    rev: v0.12.0
+  - repo: https://github.com/igorshubovych/markdownlint-cli
+    rev: v0.45.0
     hooks:
       - id: markdownlint
-        args: [--fix, --config=.markdownlintrc]
+        args: [--config=.markdownlintrc]
         exclude: ^(CHANGELOG|docs/history)
 
 default_language_version:

@@ -3,12 +3,10 @@
 from datetime import date
 import hashlib
 import json
-from pathlib import Path
 
 import pytest
 
 from code_supervisor import cli, config, exceptions
-from code_supervisor.tasks import CheckError
 
 
 def report_time(path):

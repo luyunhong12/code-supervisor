@@ -1,7 +1,7 @@
 # Code Supervisor 产品改进路线图
 
-**目标**：从现有的高质量代码基础上，构建功能完整、易用、高性能的产品  
-**时间**：6 个月  
+**目标**：从现有的高质量代码基础上，构建功能完整、易用、高性能的产品
+**时间**：6 个月
 **优先级**：分阶段实施，先做核心功能，后做锦上添花
 
 ---
@@ -40,6 +40,7 @@
 **现在的问题**：每次检查都从头开始，即使只改了一个文件
 
 **改进方案**：
+
 ```bash
 # 现在（总是全量检查）
 $ time supervisor check /path/to/project --profile full
@@ -54,6 +55,7 @@ $ time supervisor check /path/to/project --profile full --incremental
 ```
 
 **具体工作**：
+
 1. 创建 `src/code_supervisor/incremental.py` 模块
 2. 实现文件变化检测（对比 SHA256）
 3. 实现增量结果合并
@@ -61,6 +63,7 @@ $ time supervisor check /path/to/project --profile full --incremental
 5. 编写 10+ 个测试
 
 **验收标准**：
+
 - ✓ 增量检查结果与完整检查一致
 - ✓ 时间下降 50%+
 - ✓ 支持 `--incremental` 参数
@@ -73,7 +76,8 @@ $ time supervisor check /path/to/project --profile full --incremental
 **现在的问题**：4 核 CPU 上也只用 1 核，所有检查都排队
 
 **改进方案**：
-```
+
+```text
 现在：
   检查 1: ============= (10秒)
   检查 2:              ============= (10秒)
@@ -89,6 +93,7 @@ $ time supervisor check /path/to/project --profile full --incremental
 ```
 
 **具体工作**：
+
 1. 分析检查间的依赖关系
 2. 实现依赖图 DAG
 3. 创建线程池执行器
@@ -96,6 +101,7 @@ $ time supervisor check /path/to/project --profile full --incremental
 5. 编写并发安全测试
 
 **验收标准**：
+
 - ✓ 支持 `--max-workers N` 参数
 - ✓ 4 核 CPU 上时间下降 30-50%
 - ✓ 并发测试通过
@@ -110,7 +116,8 @@ $ time supervisor check /path/to/project --profile full --incremental
 **现在的问题**：只在 Linux 完整验证，macOS/Windows WSL2 需要额外工作
 
 **改进方案**：
-```
+
+```text
 创建 src/code_supervisor/platform.py
 
 功能：
@@ -129,6 +136,7 @@ $ supervisor doctor
 ```
 
 **具体工作**：
+
 1. 创建 `platform.py` 模块
 2. 实现平台检测和路径转换
 3. 完善 `doctor` 命令检查
@@ -136,6 +144,7 @@ $ supervisor doctor
 5. 编写平台兼容性文档
 
 **验收标准**：
+
 - ✓ macOS 上所有检查通过
 - ✓ WSL2 上所有检查通过
 - ✓ `doctor` 命令给出准确建议
@@ -148,7 +157,8 @@ $ supervisor doctor
 **现在的问题**：用户不知道 Code Supervisor 的性能如何，哪个检查最慢
 
 **改进方案**：
-```
+
+```text
 创建 src/code_supervisor/metrics.py
 
 效果：
@@ -170,6 +180,7 @@ $ supervisor check /path --profile
 ```
 
 **具体工作**：
+
 1. 创建 `metrics.py` 模块
 2. 在各检查点埋入计时代码
 3. 实现性能报告生成
@@ -177,6 +188,7 @@ $ supervisor check /path --profile
 5. 创建性能基准
 
 **验收标准**：
+
 - ✓ 性能报告包含：总耗时、缓存命中率、各检查性能
 - ✓ 支持 `--profile` 参数
 - ✓ 生成基准数据
@@ -191,6 +203,7 @@ $ supervisor check /path --profile
 **现在的问题**：新用户需要手动编辑 supervisor.toml，容易出错
 
 **改进方案**：
+
 ```bash
 # 现在
 $ supervisor init /path
@@ -212,11 +225,12 @@ $ supervisor init --interactive /path
 
 配置 ruff:
   最大圈复杂度 (默认: 15): 20
-  
+
 ✅ 配置有效，已保存到 supervisor.toml
 ```
 
 **具体工作**：
+
 1. 升级 `init` 命令为完整向导
 2. 实现项目类型检测
 3. 实现检查选择 UI
@@ -224,6 +238,7 @@ $ supervisor init --interactive /path
 5. 实现配置验证
 
 **验收标准**：
+
 - ✓ 交互式向导工作
 - ✓ 自动检测项目类型
 - ✓ 配置验证通过
@@ -236,7 +251,8 @@ $ supervisor init --interactive /path
 **现在的问题**：不知道配置是否最优
 
 **改进方案**：
-```
+
+```text
 创建 src/code_supervisor/validate_config.py
 
 效果：
@@ -247,7 +263,7 @@ $ supervisor check /path --validate
 ⚠️ 建议:
   - 同时启用了 black 和 ruff
     → 建议: 删除 black，black 功能被 Ruff 完全覆盖
-    
+
   - eslint 配置参数 max_complexity=50 较高
     → 建议: 改为 25，以捕获更多复杂度问题
 
@@ -255,6 +271,7 @@ $ supervisor check /path --validate
 ```
 
 **具体工作**：
+
 1. 创建 `validate_config.py` 模块
 2. 实现参数范围验证
 3. 实现互斥检查检测
@@ -262,6 +279,7 @@ $ supervisor check /path --validate
 5. 集成到 `init` 和 `check` 命令
 
 **验收标准**：
+
 - ✓ 检测互斥配置
 - ✓ 检测参数错误
 - ✓ 给出可行建议
@@ -276,6 +294,7 @@ $ supervisor check /path --validate
 **现在的问题**：只支持 JSON、TXT、SARIF，无法导入 Excel、HTML 仪表板等
 
 **改进方案**：
+
 ```bash
 # 添加导出格式
 $ supervisor check /path --export-format csv
@@ -292,6 +311,7 @@ $ supervisor check /path --export-format junit
 ```
 
 **具体工作**：
+
 1. 实现 CSV 导出
 2. 实现 HTML 导出（使用 Jinja2）
 3. 实现 Markdown 导出
@@ -299,6 +319,7 @@ $ supervisor check /path --export-format junit
 5. 添加导出测试
 
 **验收标准**：
+
 - ✓ 支持 4 种新格式
 - ✓ 导出数据无损
 - ✓ 格式测试通过
@@ -310,7 +331,8 @@ $ supervisor check /path --export-format junit
 **现在的问题**：只有 GitHub Actions 示例
 
 **改进方案**：
-```
+
+```text
 新增示例文件：
 ├─ examples/github-actions.yml (已有)
 ├─ examples/gitlab-ci.yml (新增)
@@ -320,6 +342,7 @@ $ supervisor check /path --export-format junit
 ```
 
 **具体工作**：
+
 1. 创建 GitLab CI 示例
 2. 创建 Jenkins 示例
 3. 创建 Circle CI 示例
@@ -327,6 +350,7 @@ $ supervisor check /path --export-format junit
 5. 编写集成指南
 
 **验收标准**：
+
 - ✓ 4 个 CI/CD 平台示例工作
 - ✓ 集成指南完整
 - ✓ 文档清晰
@@ -340,7 +364,8 @@ $ supervisor check /path --export-format junit
 **现在的问题**：长时间检查如果中断，需要重新开始
 
 **改进方案**：
-```
+
+```text
 创建检查点机制：
 
 $ supervisor check /path --profile full
@@ -359,6 +384,7 @@ $ supervisor check /path --profile full --resume
 ```
 
 **具体工作**：
+
 1. 实现检查点保存机制
 2. 实现恢复逻辑
 3. 添加 `--resume` 参数
@@ -366,6 +392,7 @@ $ supervisor check /path --profile full --resume
 5. 编写恢复测试
 
 **验收标准**：
+
 - ✓ 支持 `--resume` 参数
 - ✓ 恢复后结果一致
 - ✓ 错误日志完整
@@ -377,7 +404,7 @@ $ supervisor check /path --profile full --resume
 
 ### 现在 vs 目标
 
-```
+```text
                      现在        目标      改进
 功能完整度          70%        95%       ↑ 25%
   ├─ 核心检查       100%       100%      ✓
@@ -409,7 +436,7 @@ $ supervisor check /path --profile full --resume
 
 ### 性能指标
 
-```
+```text
 增量检查：
   ├─ 完整检查：45 秒
   ├─ 增量检查（无变化）：<1 秒
@@ -430,7 +457,7 @@ $ supervisor check /path --profile full --resume
 
 ### 易用性指标
 
-```
+```text
 新用户上手时间：
   ├─ 现在：30 分钟（手动编辑配置）
   ├─ 目标：5 分钟（交互式向导）
@@ -488,7 +515,7 @@ $ supervisor check /path --profile full --resume
 
 ## 📝 版本规划
 
-```
+```text
 v0.4.0 (当前)  - 完整的多语言检查框架
 v0.5.0 (1月后)  - 高性能：增量检查 + 并行执行
 v0.6.0 (2月后)  - 易用性：交互式向导 + 平台支持
@@ -502,16 +529,19 @@ v1.0.0 (6月后)  - 正式版本发布 🎉
 ## 🚀 下一步行动
 
 **立即开始（本周）**：
+
 1. 创建 `incremental.py` 模块框架
 2. 编写增量检查的单元测试
 3. 实现文件变化检测
 
 **下周**：
+
 1. 实现增量结果合并
 2. 集成到 CLI
 3. 性能测试和优化
 
 **此后每周**：
+
 1. 按优先级推进下一个功能
 2. 保持测试覆盖 100%
 3. 每周更新 CHANGELOG

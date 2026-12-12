@@ -27,7 +27,7 @@ source .venv/bin/activate  # Linux/macOS
 pip install -e ".[dev]"
 
 # 安装 pre-commit hooks（自动格式检查）
-pre-commit install
+.venv/bin/python -m pre_commit install
 ```
 
 ### 4. 验证安装
@@ -55,6 +55,7 @@ git checkout -b feature/your-feature-name
 ```
 
 分支命名约定:
+
 - `feature/` - 新功能
 - `fix/` - 漏洞修复
 - `docs/` - 文档更新
@@ -76,6 +77,7 @@ make lint
 ```
 
 **测试要求**:
+
 - ✅ 所有新代码必须有对应测试
 - ✅ 测试覆盖率不能下降
 - ✅ 所有测试必须通过
@@ -97,7 +99,7 @@ Fixes #123"
 
 提交消息格式:
 
-```
+```text
 type(scope): description
 
 [optional body]
@@ -106,6 +108,7 @@ type(scope): description
 ```
 
 类型包括:
+
 - `feat` - 新功能
 - `fix` - 漏洞修复
 - `refactor` - 代码重构（无功能变化）
@@ -117,7 +120,7 @@ type(scope): description
 
 示例:
 
-```
+```text
 feat(frontend): add mutation testing support
 
 - Integrate Stryker with vitest runner
@@ -187,7 +190,8 @@ black src/ tests/
 ```
 
 配置见 `pyproject.toml`:
-- 行长: 100 字符
+
+- 行长: 88 字符
 - 目标 Python: 3.11+
 
 #### 命名约定
@@ -236,15 +240,15 @@ def execute(argv, root, log, timeout):
 ```python
 def calculate_metrics(data: list[dict]) -> dict:
     """计算代码质量指标。
-    
+
     Args:
         data: 诊断项目列表。
-        
+
     Returns:
         包含指标的字典：
             - total: 总诊断数
             - by_severity: 按严重级别分类
-            
+
     Raises:
         ValueError: 如果数据格式无效。
     """
@@ -271,17 +275,17 @@ def test_your_feature(sample_data, case):
     """验证特定行为。"""
     # Arrange
     expected = ...
-    
+
     # Act
     result = your_function()
-    
+
     # Assert
     assert result == expected
 ```
 
 #### 测试命名
 
-```
+```text
 test_<function>_<scenario>_<outcome>
 
 示例:
@@ -312,7 +316,7 @@ def test_duplicate_threshold(percentage, expected):
 
 #### Markdown 格式
 
-```markdown
+````markdown
 # 标题 1
 
 ## 标题 2
@@ -334,7 +338,8 @@ def test_duplicate_threshold(percentage, expected):
 | 列 | 表 |
 |----|-----|
 | A  | B   |
-```
+
+````
 
 #### 文档中文规范
 
@@ -351,12 +356,13 @@ def test_duplicate_threshold(percentage, expected):
 如果发现安全问题，**不要** 在 Issue 中公开。
 
 请通过以下方式私下报告:
+
 - Email: [维护者邮箱] (待补充)
 - GitHub Security Advisory
 
 ### 2. 修复流程
 
-```
+```text
 Issue 分类 → 分配优先级 → 创建分支 → 修复 → 测试 → PR → 审查 → 合并
 ```
 
@@ -449,7 +455,7 @@ PR 需要至少 1 个维护者的批准。
 
 ### 审查关注点
 
-```
+```text
 代码质量
 ├─ 是否有单元测试？
 ├─ 测试覆盖率是否足够？
@@ -506,12 +512,14 @@ PR 需要至少 1 个维护者的批准。
 本项目遵守 [Contributor Covenant](https://www.contributor-covenant.org/)。
 
 简而言之:
+
 - ✅ 尊重所有参与者
 - ✅ 包容和友善
 - ✅ 接受建设性批评
 - ✅ 专注于项目最佳利益
 
 ✋ 不允许的行为:
+
 - ❌ 骚扰、欺凌、仇恨
 - ❌ 歧视
 - ❌ 性骚扰
@@ -525,3 +533,26 @@ PR 需要至少 1 个维护者的批准。
 
 感谢所有为项目做出贡献的人！ 🎉
 
+
+## 提交前的强制检查
+
+先运行 `bash scripts/bootstrap.sh` 安装完整检查依赖，再运行
+`make install-dev` 安装固定版本的开发工具和 Git 钩子。
+每个新克隆都需要安装钩子；仅存在配置文件不会自动启用。
+
+普通 `git commit` 会执行 `supervisor-staged`：从 Git 索引生成隔离副本，
+按暂存的 `supervisor.toml` 运行 `full --run-commands`，随后运行 mypy。
+Black、Ruff 和文档规则统一由 supervisor 执行，包含配置范围中的测试文件。
+检查只读取暂存版本，不混入未暂存修改、未跟踪源码；不自动暂存或提交修复。
+修改后必须重新 `git add`。失败、工具缺失、版本不一致和索引变化均阻止提交。
+
+报告保存在 `.generated/commit-gate/`，其中 `index.json` 记录被检查的 tree。
+副本复用本机工具环境和已安装的 Node 依赖，因此依赖需预先安装；它不是恶意代码沙箱。
+当前不支持子模块或指向副本外部的源码符号链接，遇到时拒绝放行。
+已有的文件卫生及 Markdown 检查也会运行。耗时较高的 `deep` 变异测试保留在 CI。
+
+CI 使用相同的固定工具版本，运行提交门禁，并额外执行 deep、示例和发布检查。
+覆盖率通过 `coverage run -m pytest` 收集，不依赖自动加载 pytest 插件。
+管理员应在 GitHub 分支规则中将实际运行的必要 CI 检查设为合并前必须通过，
+并保护规则和工作流的变更。仓库文件无法自动启用远端分支保护。
+本地钩子可被 `--no-verify` 或 `SKIP` 绕过，因此不能代替远端合并保护。

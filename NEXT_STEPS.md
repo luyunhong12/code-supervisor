@@ -9,6 +9,7 @@
 你的代码**非常好**（981 个测试，100% 通过）。现在的问题不是**代码质量**，而是**产品完整性**。
 
 具体来说：
+
 - ✅ 代码质量：⭐⭐⭐⭐⭐（已完成）
 - ✅ 架构设计：⭐⭐⭐⭐⭐（已完成）
 - ⚠️ 产品功能：⭐⭐⭐（需要扩展）
@@ -22,7 +23,8 @@
 ### 目标：实现增量检查集成
 
 **为什么先做这个？**
-```
+
+```text
 收益最高：
   - 检查时间：45 秒 → 8 秒（81% 加速）
   - 用户感受：最直观
@@ -49,10 +51,10 @@ from .cache import CheckCache
 
 class IncrementalChecker:
     """管理增量检查"""
-    
+
     def __init__(self, cache: CheckCache, previous_report: Dict = None):
         """初始化增量检查器
-        
+
         Args:
             cache: 缓存实例
             previous_report: 上一次检查的报告
@@ -60,83 +62,84 @@ class IncrementalChecker:
         self.cache = cache
         self.previous_report = previous_report or {}
         self.changed_files: Set[str] = set()
-    
+
     def detect_changes(self, root: Path, previous_fingerprints: Dict[str, str]) -> Set[str]:
         """检测自上次以来变化的文件
-        
+
         Args:
             root: 项目根目录
             previous_fingerprints: 上一次检查时各文件的 SHA256
-        
+
         Returns:
             变化的文件集合
         """
         from .cli import fingerprints
-        
+
         current_fingerprints = fingerprints(root, {
             name: "python" for name in Path(root).rglob("*.py")
         })
-        
+
         # 1. 比较文件哈希
         changed = set()
         for file, current_hash in current_fingerprints.items():
             previous_hash = previous_fingerprints.get(file)
             if previous_hash is None or previous_hash != current_hash:
                 changed.add(file)
-        
+
         # 2. 识别删除的文件（之前有，现在没有）
         # → 需要重新检查全量（因为可能影响度量）
         if set(previous_fingerprints.keys()) != set(current_fingerprints.keys()):
             self.scope_changed = True
-        
+
         self.changed_files = changed
         return changed
-    
+
     def should_use_cache(self, check_id: str) -> bool:
         """判断是否可以使用缓存结果
-        
+
         Args:
             check_id: 检查器 ID（如 "eslint"）
-        
+
         Returns:
             是否可以使用缓存
         """
         # 1. 如果没有文件变化，可以完全跳过
         if not self.changed_files:
             return True
-        
+
         # 2. 如果检查针对的不是这些变化的文件，可以使用旧结果
         # （这个逻辑由调用方提供，这里只是示意）
         return False
-    
+
     def merge_results(self, old_findings: list, new_findings: list) -> list:
         """合并增量检查结果
-        
+
         Args:
             old_findings: 上一次检查的结果
             new_findings: 本次检查的结果
-        
+
         Returns:
             合并后的结果
         """
         # 1. 保留未变化文件的旧结果
         unchanged_findings = [
-            f for f in old_findings 
+            f for f in old_findings
             if f['file'] not in self.changed_files
         ]
-        
+
         # 2. 添加变化文件的新结果
         changed_findings = [
             f for f in new_findings
             if f['file'] in self.changed_files
         ]
-        
+
         # 3. 返回完整结果
         return unchanged_findings + changed_findings
 ```
 
 **写在你的笔记中**：
-```
+
+```text
 增量检查的核心思想：
 1. 记录上一次检查时每个文件的 SHA256
 2. 本次检查时对比文件 SHA256
@@ -172,11 +175,11 @@ def test_detect_no_changes(checker, tmp_path):
     # 1. 创建初始文件
     test_file = tmp_path / "test.py"
     test_file.write_text("x = 1")
-    
+
     # 2. 计算初始哈希
     from code_supervisor.cli import fingerprints
     old_prints = fingerprints(tmp_path, {"test.py": "python"})
-    
+
     # 3. 检测变化（应该没有）
     changed = checker.detect_changes(tmp_path, old_prints)
     assert len(changed) == 0
@@ -185,13 +188,13 @@ def test_detect_modified_file(checker, tmp_path):
     """文件修改时能检测到"""
     test_file = tmp_path / "test.py"
     test_file.write_text("x = 1")
-    
+
     from code_supervisor.cli import fingerprints
     old_prints = fingerprints(tmp_path, {"test.py": "python"})
-    
+
     # 修改文件
     test_file.write_text("x = 2")
-    
+
     changed = checker.detect_changes(tmp_path, old_prints)
     assert "test.py" in changed
 
@@ -199,30 +202,30 @@ def test_detect_new_file(checker, tmp_path):
     """新增文件时能检测到"""
     from code_supervisor.cli import fingerprints
     old_prints = fingerprints(tmp_path, {})
-    
+
     # 创建新文件
     new_file = tmp_path / "new.py"
     new_file.write_text("y = 2")
-    
+
     changed = checker.detect_changes(tmp_path, old_prints)
     assert "new.py" in changed
 
 def test_merge_results(checker):
     """合并增量结果"""
     checker.changed_files = {"new.py"}
-    
+
     old = [
         {'file': 'old.py', 'line': 1, 'rule': 'X', 'message': 'old'},
         {'file': 'shared.py', 'line': 2, 'rule': 'Y', 'message': 'old'},
     ]
-    
+
     new = [
         {'file': 'new.py', 'line': 1, 'rule': 'Z', 'message': 'new'},
         {'file': 'shared.py', 'line': 2, 'rule': 'Y', 'message': 'new'},
     ]
-    
+
     merged = checker.merge_results(old, new)
-    
+
     # 应该保留 old.py 的旧结果，shared.py 和 new.py 的新结果
     assert any(f['file'] == 'old.py' and f['message'] == 'old' for f in merged)
     assert any(f['file'] == 'shared.py' and f['message'] == 'new' for f in merged)
@@ -230,6 +233,7 @@ def test_merge_results(checker):
 ```
 
 **运行测试**：
+
 ```bash
 $ make test-quick
 # 应该包含你的 3-4 个新测试
@@ -249,29 +253,29 @@ def check_command(args):
     root = Path(args.root).resolve()
     output = root / ".generated/supervisor"
     output.mkdir(parents=True, exist_ok=True)
-    
+
     cfg = load(root / "supervisor.toml")
-    
+
     # 新增：增量检查支持
     if args.incremental:
         previous_report_path = output / "report.json"
-        
+
         if previous_report_path.exists():
             previous_report = json.loads(
                 previous_report_path.read_text(encoding="utf-8")
             )
-            
+
             # 创建增量检查器
             from .incremental import IncrementalChecker
             incremental = IncrementalChecker(
                 cache=CheckCache(),
                 previous_report=previous_report
             )
-            
+
             # 检测变化的文件
             prev_fingerprints = previous_report.get('fingerprints', {})
             changed_files = incremental.detect_changes(root, prev_fingerprints)
-            
+
             if changed_files:
                 print(f"检测到 {len(changed_files)} 个文件变化")
                 # 只检查变化的文件
@@ -279,7 +283,7 @@ def check_command(args):
             else:
                 print("没有文件变化，跳过检查")
                 return 0
-    
+
     # 执行检查...（原有逻辑）
 ```
 
@@ -310,19 +314,19 @@ def test_incremental_vs_full_check(tmp_path):
     """验证增量检查性能提升"""
     # 1. 在示例项目上运行完整检查，记录时间
     import subprocess
-    
+
     full_start = time.time()
     subprocess.run(
         [".venv/bin/supervisor", "check", "examples/python-demo", "--profile", "full"],
         cwd=tmp_path.parent.parent.parent  # 项目根目录
     )
     full_time = time.time() - full_start
-    
+
     # 2. 修改一个文件
     test_file = Path("examples/python-demo/tasks.py")
     original = test_file.read_text()
     test_file.write_text(original + "\n# comment")
-    
+
     # 3. 运行增量检查，记录时间
     incremental_start = time.time()
     subprocess.run(
@@ -330,14 +334,14 @@ def test_incremental_vs_full_check(tmp_path):
         cwd=tmp_path.parent.parent.parent
     )
     incremental_time = time.time() - incremental_start
-    
+
     # 4. 恢复文件
     test_file.write_text(original)
-    
+
     # 5. 断言性能提升
     speedup = full_time / incremental_time
     print(f"\n性能提升: {speedup:.1f}x (完整: {full_time:.1f}s, 增量: {incremental_time:.1f}s)")
-    
+
     assert speedup > 3  # 至少提升 3 倍
 ```
 
@@ -347,7 +351,7 @@ def test_incremental_vs_full_check(tmp_path):
 
 当你看到这些，说明第一个改进完成了：
 
-```
+```text
 ✅ src/code_supervisor/incremental.py 已创建（150+ 行）
 ✅ tests/test_incremental.py 中有 5+ 个测试
 ✅ 所有新测试通过：$ make test
@@ -402,7 +406,7 @@ $ make quick-check
 
 ### 保持文档更新
 
-```
+```text
 每个新功能添加：
 1. docstring（Google 风格）
 2. 单元测试示例
@@ -417,22 +421,25 @@ $ make quick-check
 如果不确定怎么做某件事：
 
 1. **看现有的类似实现**
+
    ```bash
    # 看看缓存机制怎么实现的
    $ cat src/code_supervisor/cache.py
-   
+
    # 看看怎么写测试的
    $ cat tests/test_cache.py
    ```
 
 2. **查看架构文档**
+
    ```bash
-   $ less docs/ARCHITECTURE.md
+   less docs/ARCHITECTURE.md
    ```
 
 3. **看贡献指南**
+
    ```bash
-   $ less CONTRIBUTING.md
+   less CONTRIBUTING.md
    ```
 
 ---
@@ -440,12 +447,14 @@ $ make quick-check
 ## 🚨 常见错误（要避免）
 
 ❌ **不要**：
+
 - 改变指纹计算逻辑（会破坏历史对比）
 - 改变报告格式（会破坏向后兼容）
 - 在没有测试的情况下修改代码
 - 直接修改 main 分支
 
 ✅ **应该**：
+
 - 创建特性分支：`git checkout -b feature/incremental-checking`
 - 编写测试
 - 运行完整测试套件
@@ -469,7 +478,7 @@ $ make quick-check
 
 完成增量检查后，你会有：
 
-```
+```text
 版本：v0.5.0 (Performance)
 功能：
   ✓ 增量检查（50-70% 加速）
@@ -491,7 +500,7 @@ $ make quick-check
 
 ## 📈 6 个月的发展路线
 
-```
+```text
 现在（v0.4.0）
   ├─ 完整的检查框架
   └─ 核心功能工作

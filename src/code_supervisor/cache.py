@@ -18,7 +18,7 @@ class CheckCache:
     - 自动过期检查
     """
 
-    def __init__(self, cache_dir: Path = None):
+    def __init__(self, cache_dir: Path | None = None):
         """初始化缓存。
 
         Args:
@@ -43,8 +43,7 @@ class CheckCache:
     def _save_metadata(self) -> None:
         """保存缓存元数据。"""
         self.metadata_file.write_text(
-            json.dumps(self._metadata, indent=2, ensure_ascii=False),
-            encoding="utf-8"
+            json.dumps(self._metadata, indent=2, ensure_ascii=False), encoding="utf-8"
         )
 
     def file_hash(self, file_path: Path) -> str:
@@ -71,12 +70,7 @@ class CheckCache:
         content = config_path.read_text(encoding="utf-8")
         return hashlib.sha256(content.encode()).hexdigest()
 
-    def get_cache_key(
-        self,
-        check_id: str,
-        file_path: Path,
-        config_hash: str
-    ) -> str:
+    def get_cache_key(self, check_id: str, file_path: Path, config_hash: str) -> str:
         """生成缓存键。
 
         Args:
@@ -123,12 +117,7 @@ class CheckCache:
         except (json.JSONDecodeError, OSError):
             return None
 
-    def set(
-        self,
-        cache_key: str,
-        result: dict[str, Any],
-        ttl_hours: int = 24
-    ) -> None:
+    def set(self, cache_key: str, result: dict[str, Any], ttl_hours: int = 24) -> None:
         """保存结果到缓存。
 
         Args:
@@ -140,8 +129,7 @@ class CheckCache:
 
         # 保存结果文件
         cache_file.write_text(
-            json.dumps(result, indent=2, ensure_ascii=False),
-            encoding="utf-8"
+            json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8"
         )
 
         # 更新元数据
@@ -173,7 +161,8 @@ class CheckCache:
             清理的缓存条数
         """
         expired_keys = [
-            key for key, entry in self._metadata.items()
+            key
+            for key, entry in self._metadata.items()
             if self._is_expired(entry.get("timestamp"), force_hours)
         ]
 

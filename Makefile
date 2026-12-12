@@ -1,3 +1,5 @@
+PYTHON := .venv/bin/python
+
 .PHONY: help install install-dev test test-quick lint format coverage clean docs pre-commit
 
 # 默认目标
@@ -21,44 +23,44 @@ help:
 install:
 	pip install -e .
 
-install-dev: install
-	pip install -e ".[dev]"
-	pre-commit install
+install-dev:
+	python3 -m venv .venv
+	.venv/bin/python -m pip install -e ".[dev]"
+	.venv/bin/python -m pre_commit install
 
 # 测试
 test:
-	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest tests/ -v --tb=short
+	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 $(PYTHON) -m pytest tests/ -v --tb=short
 
 test-quick:
-	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest tests/ -k "not (slow or integration)" -q
+	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 $(PYTHON) -m pytest tests/ -k "not (slow or integration)" -q
 
 # 代码风格检查和格式化
 lint:
 	@echo "🔍 Black 格式检查..."
-	black --check src/ tests/
+	$(PYTHON) -m black --check src/ tests/ scripts/
 	@echo "✓ Black 检查通过"
 	@echo ""
 	@echo "🔍 Ruff linting..."
-	ruff check src/ tests/
+	$(PYTHON) -m ruff check --isolated --no-fix --select F,E4,E7,E9,D200,D205,D209,D300,D405,D410,D411,D416 src/ tests/ scripts/
 	@echo "✓ Ruff 检查通过"
 	@echo ""
 	@echo "🔍 mypy 类型检查..."
-	mypy src/code_supervisor --ignore-missing-imports --no-error-summary || true
+	$(PYTHON) -m mypy src/code_supervisor --ignore-missing-imports --no-error-summary
 	@echo "✓ 类型检查完成"
 
 format:
 	@echo "✨ 格式化代码..."
-	black src/ tests/
-	ruff check --fix src/ tests/
+	$(PYTHON) -m black src/ tests/ scripts/
+	$(PYTHON) -m ruff check --isolated --fix --select F,E4,E7,E9,D200,D205,D209,D300,D405,D410,D411,D416 src/ tests/ scripts/
 	@echo "✓ 代码格式化完成"
 
 # 覆盖率
 coverage:
 	@echo "📊 生成覆盖率报告..."
-	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest tests/ \
-		--cov=src/code_supervisor \
-		--cov-report=html \
-		--cov-report=term
+	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 $(PYTHON) -m coverage run --source=src/code_supervisor -m pytest tests/
+	$(PYTHON) -m coverage html
+	$(PYTHON) -m coverage report
 	@echo ""
 	@echo "✓ 覆盖率报告生成完成"
 	@echo "  详细信息见: htmlcov/index.html"
@@ -81,15 +83,16 @@ docs:
 # Pre-commit hooks
 pre-commit:
 	@echo "🪝 安装 pre-commit hooks..."
-	pre-commit install
+	.venv/bin/python -m pre_commit install
 	@echo "✓ Pre-commit hooks 已安装"
 
 # CI 相关命令
 ci-lint:
-	black --check src/ tests/ && ruff check src/ tests/
+	$(PYTHON) -m black --check src/ tests/ scripts/ && $(PYTHON) -m ruff check --isolated --no-fix --select F,E4,E7,E9,D200,D205,D209,D300,D405,D410,D411,D416 src/ tests/ scripts/
 
 ci-test:
-	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest tests/ -v --cov=src/code_supervisor --cov-report=xml
+	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 $(PYTHON) -m coverage run --source=src/code_supervisor -m pytest tests/ -v
+	$(PYTHON) -m coverage xml
 
 # 开发便利
 dev-setup: install-dev pre-commit

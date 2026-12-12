@@ -222,4 +222,3 @@ def test_doxygen_uses_same_extension_parser(tmp_path):
     assert result["findings"][0]["rule"] == "CPP-DOC"
     source.write_text(source.read_text() + "UNKNOWN_REGISTRATION(Demo)\n")
     assert cpp_docs(tmp_path, [source.name])["status"] == "error"
-

@@ -17,7 +17,7 @@ Code Supervisor 是一个多工具集成的代码质量检查框架。其核心�
 
 **职责**: 命令行界面和工作流编排
 
-```
+```text
 ┌─────────────────────────────────────┐
 │ CLI Commands                        │
 │ ├─ init      (项目初始化)          │
@@ -35,6 +35,7 @@ Code Supervisor 是一个多工具集成的代码质量检查框架。其核心�
 ```
 
 **关键函数**:
+
 - `main()` - 命令分发器
 - `outcome()` - 确定退出码
 
@@ -42,7 +43,7 @@ Code Supervisor 是一个多工具集成的代码质量检查框架。其核心�
 
 **职责**: 加载、验证和管理项目配置
 
-```
+```text
 supervisor.toml (用户配置)
         ↓
    config.load()
@@ -61,6 +62,7 @@ supervisor.toml (用户配置)
 ```
 
 **验证规则**:
+
 - 百分比选项: 0-100 之间的有限数字
 - 文件路径: 必须存在且在工程内
 - 选项范围: 按工具类型验证
@@ -72,7 +74,7 @@ supervisor.toml (用户配置)
 ```python
 class Task:
     def execute(root, files, options, output) → Result
-    
+
 Result = {
     "id": str,              # 检查名称
     "status": "pass|fail|error|not-run",
@@ -89,6 +91,7 @@ Result = {
 ```
 
 **执行模式**:
+
 1. 验证输入（文件范围、选项合法性）
 2. 准备工具环境（生成配置、安装依赖）
 3. 执行工具（subprocess）
@@ -99,7 +102,7 @@ Result = {
 
 #### 4.1 前端质量检查 (`frontend_quality.py`)
 
-```
+```text
 工具选择
 ├─ js-complexity     → Plato
 ├─ js-duplicates     → jscpd
@@ -122,6 +125,7 @@ Result = {
 ```
 
 **关键方法**:
+
 - `complexity()` - 代码复杂度
 - `duplicates()` - 重复代码检测
 - `coverage()` - 测试覆盖率
@@ -131,6 +135,7 @@ Result = {
 - `mutation()` - 变异测试
 
 **边界验证规则**:
+
 - 重复代码: 百分比在 [0, 100]
 - 覆盖率: 整数计数有效范围
 - 变异分数: 完整分母计算
@@ -138,7 +143,7 @@ Result = {
 
 #### 4.2 前端文档检查 (`frontend.py`)
 
-```
+```text
 工具选择
 ├─ frontend-lint     → ESLint
 ├─ frontend-docs     → ESLint + 文档插件
@@ -155,12 +160,13 @@ Result = {
 ```
 
 **关键方法**:
+
 - `eslint()` - 代码规则检查
 - `frontend_docs()` - 文档和参数检查
 
 #### 4.3 参数文档检查 (`parameter_docs.py`)
 
-```
+```text
 仅参数模式 (parameters_only=True)
          ↓
   跳过文件/组件检查
@@ -172,7 +178,7 @@ Result = {
 
 #### 4.4 架构检查 (`architecture.py`)
 
-```
+```text
 架构策略 (architecture.json)
   ├─ layers[]      (层级定义)
   ├─ modules[]     (模块分类)
@@ -190,7 +196,7 @@ Result = {
 
 #### 4.5 异常管理 (`exceptions.py`)
 
-```
+```text
 异常登记 (exceptions.json)
   {
     "id": "EX-1",
@@ -209,6 +215,7 @@ Result = {
 ```
 
 **关键方法**:
+
 - `fingerprint()` - 生成问题指纹
 - `apply_exceptions()` - 应用异常规则
 - `validate_exceptions()` - 验证异常文件完整性
@@ -217,7 +224,7 @@ Result = {
 
 **职责**: 收集结果、生成报告、比对分析
 
-```
+```text
 任务结果[]
          ↓
 ┌─ 聚合 ─────────────┐
@@ -247,6 +254,7 @@ Report = {
 ```
 
 **对比逻辑**:
+
 ```python
 def compare_reports(before, after):
     检查 policy_hashes 存在性
@@ -270,7 +278,7 @@ def compare_reports(before, after):
 
 ### 场景: 执行 ESLint 检查
 
-```
+```text
 1. 用户执行: supervisor check .
    │
    ├─ config.load() → 读取 supervisor.toml
@@ -311,7 +319,7 @@ def compare_reports(before, after):
    └─ return exit_code = 0|1|2
 
 2. 用户稍后运行修复
-   
+
 3. 用户执行: supervisor compare before.json after.json
    │
    ├─ compare_reports()
@@ -336,7 +344,7 @@ def compare_reports(before, after):
 
 ### 1. 为什么用指纹而不是行号？
 
-```
+```text
 问题: 代码行号不稳定
   - 添加注释 → 行号变化
   - 格式化 → 行号变化
@@ -350,7 +358,7 @@ def compare_reports(before, after):
 
 ### 2. 为什么需要源码快照？
 
-```
+```text
 问题: 确保报告的可验证性
   - before 报告中的诊断可能在 after 中消失
   - 是修复了？还是改了代码（新问题替代旧问题）？
@@ -363,7 +371,7 @@ def compare_reports(before, after):
 
 ### 3. 为什么政策哈希很重要？
 
-```
+```text
 问题: 检查配置变化
   - 改了 ESLint 规则 → 诊断会变
   - 改了覆盖率目标 → 通过/失败状态变
@@ -382,6 +390,7 @@ def compare_reports(before, after):
 ### 添加新的检查工具
 
 1. **在 `tasks.py` 中定义任务类**
+
    ```python
    def your_tool(root, files, options, output) -> Result:
        # 1. 验证输入
@@ -393,6 +402,7 @@ def compare_reports(before, after):
    ```
 
 2. **在 `config.py` 中添加验证规则**
+
    ```python
    # 验证工具特定选项
    if check == "your-tool":
@@ -400,6 +410,7 @@ def compare_reports(before, after):
    ```
 
 3. **在 `cli.py` 中注册**
+
    ```python
    TASKS = {
        "your-tool": your_tool,
@@ -413,7 +424,7 @@ def compare_reports(before, after):
 
 ### 分层测试
 
-```
+```text
 单元测试 (小文件)
 ├─ 工具适配层 (test_*.py)
 │  ├─ 边界验证
@@ -454,11 +465,12 @@ def compare_reports(before, after):
 ### 当前优化
 
 1. **避免重复读取文件**
+
    ```python
    # ❌ 坏的做法
    lines = file.read_text().split('\n')  # I/O 1
    byte_size = len(file.read_bytes())    # I/O 2
-   
+
    # ✅ 好的做法
    content = file.read_bytes()           # I/O 1
    lines = content.decode().split('\n')
@@ -492,6 +504,7 @@ def compare_reports(before, after):
 **Q: 为什么同一个文件的诊断有时 appear 有时不 appear？**
 
 A: 检查以下:
+
 1. 源码是否真的改变了 (`source_unchanged` 标志)
 2. 检查配置是否改变了 (验证 `policy_hashes`)
 3. 是否应用了异常 (`exceptions.json`)
@@ -499,6 +512,7 @@ A: 检查以下:
 **Q: 为什么 source_unchanged=true 但诊断数量不同？**
 
 A: 这是错误状态，应该拒绝。检查:
+
 1. 是否正确的检查生成了报告
 2. 是否修改了检查选项 (`configured_options`)
 3. 工具版本是否升级 (可能引入新规则)
@@ -506,6 +520,7 @@ A: 这是错误状态，应该拒绝。检查:
 **Q: 为什么 compare 返回 exit_code=2？**
 
 A: 表示无法确认修复状态。原因包括:
+
 1. 缺少一侧的 `policy_hashes`
 2. `source_unchanged` 为 false
 3. 检查配置不一致
@@ -526,4 +541,3 @@ A: 表示无法确认修复状态。原因包括:
 | `src/code_supervisor/reporting.py` | 报告生成 |
 | `tests/test_remediation_contracts.py` | 核心契约测试 |
 | `docs/test-organization.md` | 测试文件说明 |
-

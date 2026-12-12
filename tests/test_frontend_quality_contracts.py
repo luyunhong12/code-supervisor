@@ -3,7 +3,6 @@
 from copy import deepcopy
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -496,7 +495,9 @@ def test_nonfinite_duplicate_measurement(project, monkeypatch, value):
         )
 
 
-@pytest.mark.parametrize("mode", ["config-error", "disabled", "missing", "silent-fail", "pass"])
+@pytest.mark.parametrize(
+    "mode", ["config-error", "disabled", "missing", "silent-fail", "pass"]
+)
 def test_types_report_contract(project, monkeypatch, mode):
     """类型检查保留配置诊断、禁用指令和漏扫证据。
 

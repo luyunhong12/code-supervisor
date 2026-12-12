@@ -1,8 +1,6 @@
 """缓存机制的单元测试。"""
 
-import json
 from datetime import datetime, timedelta
-from pathlib import Path
 
 import pytest
 
