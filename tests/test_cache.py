@@ -278,3 +278,77 @@ def test_invalid_cache_timestamp_is_not_reused(cache, timestamp):
     cache._metadata["invalid"]["timestamp"] = timestamp
     assert cache.get("invalid") is None
     assert "invalid" not in cache._metadata
+
+
+def test_nested_cache_and_unicode_evidence(tmp_path):
+    """递归建立缓存目录，并保留可直接阅读的中文元数据与结果。
+
+    Args:
+        tmp_path: 临时目录。
+    """
+    cache = CheckCache(tmp_path / "nested/deep/cache")
+    cache.set("检查", {"说明": "通过"})
+    assert "检查" in cache.metadata_file.read_text()
+    assert "通过" in (cache.cache_dir / "检查.json").read_text()
+    assert cache.get("检查") == {"说明": "通过"}
+
+
+def test_cache_invalidation_and_clear_remove_files(cache):
+    """删除不存在的缓存可重复执行，清空必须移除实际结果文件。
+
+    Args:
+        cache: 缓存实例。
+    """
+    cache.invalidate("missing")
+    cache.set("present", {"status": "pass"})
+    cache.clear_all()
+    assert cache.metadata_file.is_file()
+    assert not (cache.cache_dir / "present.json").exists()
+    assert cache._metadata == {}
+
+
+@pytest.mark.parametrize("size", [5242, 1048576])
+def test_cache_stats_exact_megabytes(cache, size):
+    """统计实际文件字节数，换算并按两位小数报告 MiB。
+
+    Args:
+        cache: 缓存实例。
+        size: 结果文件的精确字节大小。
+    """
+    cache.set("sized", {})
+    (cache.cache_dir / "sized.json").write_text('"' + "x" * (size - 2) + '"')
+    assert cache.stats()["total_size_mb"] == round(size / 1048576, 2)
+
+
+@pytest.mark.parametrize("age,expired", [(1800, False), (3600, False), (3601, True)])
+def test_cache_expiry_boundary(monkeypatch, age, expired):
+    """按小时换算缓存年龄，仅超过配置时长才过期。
+
+    Args:
+        monkeypatch: 时钟替换器。
+        age: 缓存年龄，单位秒。
+        expired: 是否应过期。
+    """
+
+    class Clock(datetime):
+        """固定当前时间以验证精确边界。"""
+
+        @classmethod
+        def now(cls):
+            """返回固定时刻。"""
+            return datetime(2026, 12, 12, 12)
+
+    monkeypatch.setattr("code_supervisor.cache.datetime", Clock)
+    timestamp = (Clock.now() - timedelta(seconds=age)).isoformat()
+    assert CheckCache._is_expired(timestamp, 1) is expired
+
+
+def test_missing_cache_config_uses_defaults(tmp_path):
+    """配置文件不存在时仍使用文档声明的默认缓存设置。
+
+    Args:
+        tmp_path: 临时目录。
+    """
+    config = CacheConfig(tmp_path / "missing.toml")
+    assert config.should_use_cache() is True
+    assert config.ttl_hours == 24 and config.max_size_mb == 500
