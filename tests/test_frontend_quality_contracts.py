@@ -735,3 +735,23 @@ def test_docs_default_checks_file_header(project, monkeypatch):
         ]
         == "pass"
     )
+
+
+def test_duplicate_scan_includes_large_unicode_files(project, monkeypatch):
+    """重复检查的大小和行数上限严格容纳完整源码，不能漏扫大文件。
+
+    Args:
+        project: 独立前端工程。
+        monkeypatch: 外部工具报告替换器。
+    """
+    source = ("// 中文注释\n" * 20000).encode("utf-8")
+    (project / "a.js").write_bytes(source)
+    deliver(monkeypatch, quality, duplicate_report(project, 0), "jscpd-report.json")
+    result = quality.duplicates(
+        project, {"a.js": "javascript", "b.js": "javascript"}, {}, project / "out"
+    )
+    assert result["status"] == "pass"
+    config = json.loads((project / "out/jscpd-config.json").read_text())
+    assert config["maxSize"].endswith("b")
+    assert int(config["maxSize"][:-1]) > len(source)
+    assert config["maxLines"] > len(source.splitlines())
