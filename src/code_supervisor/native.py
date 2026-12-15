@@ -5,6 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from .checks import finding
+from .process import junit_result
 from .tasks import CheckError, run, save, selected_files, snapshot, tool
 
 
@@ -285,18 +286,10 @@ def test_project(work, build, options, output, label, accept_failure=False):
         options.get("timeout", 180),
         accepted=(0, 8) if accept_failure else (0,),
     )
-    tree = ET.parse(junit)
-    cases = tree.findall(".//testcase")
-    if not cases or any(
-        c.find("skipped") is not None or c.get("status") in {"notrun", "disabled"}
-        for c in cases
-    ):
-        raise CheckError("CTest 没有执行测试或存在跳过项")
-    failed = any(
-        c.find("failure") is not None or c.find("error") is not None for c in cases
-    )
-    if bool(code) != failed:
-        raise CheckError("CTest 退出码与 JUnit 失败/错误节点不一致")
+    result = dict(status="fail" if code else "pass")
+    junit_result(junit, result)
+    if result["status"] == "error":
+        raise CheckError(f"CTest {result['reason']}")
     text = log.read_text(errors="replace")
     if (
         "unexpected memory mapping" in text
@@ -304,7 +297,7 @@ def test_project(work, build, options, output, label, accept_failure=False):
         or "LeakSanitizer has encountered a fatal error" in text
     ):
         raise CheckError("Sanitizer 运行环境不兼容，不能判断业务代码")
-    return code, log, len(cases)
+    return code, log, result["tests"]
 
 
 def cpp_build(root, files, options, output):

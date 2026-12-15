@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+from xml.etree import ElementTree
 
 
 def execute(argv, cwd, log, timeout=120, finding_codes=(1,), *, monitor=None):
@@ -70,6 +71,54 @@ def execute(argv, cwd, log, timeout=120, finding_codes=(1,), *, monitor=None):
     return result
 
 
+def junit_counts(suite):
+    """逐层核对 JUnit 套件声明与用例明细，避免重复统计嵌套套件。
+
+    Args:
+        suite: 当前测试套件或套件集合。
+    """
+    counts = dict(tests=0, failures=0, errors=0, skipped=0, disabled=0)
+    for child in suite:
+        if child.tag in {"testsuites", "testsuite"}:
+            nested = junit_counts(child)
+            for key in counts:
+                counts[key] += nested[key]
+        elif child.tag == "testcase":
+            counts["tests"] += 1
+            status = child.get("status", "").strip().lower()
+            if status in {"disabled", "notrun", "not_run"}:
+                counts["disabled"] += 1
+            elif child.find("skipped") is not None or status in {
+                "skipped",
+                "skip",
+                "ignored",
+                "pending",
+            }:
+                counts["skipped"] += 1
+            elif child.find("error") is not None or status == "error":
+                counts["errors"] += 1
+            elif child.find("failure") is not None or status in {
+                "failure",
+                "failed",
+                "fail",
+            }:
+                counts["failures"] += 1
+            elif status not in {"", "run", "pass", "passed", "success", "completed"}:
+                raise ValueError(f"JUnit 用例状态无法确认：{status}")
+        elif (
+            child.tag in {"failure", "error", "skipped"}
+            or child.find(".//testcase") is not None
+        ):
+            raise ValueError("JUnit 用例或结果所在层级无效")
+    for key, actual in counts.items():
+        declared = suite.get(key)
+        if declared is not None and (
+            not declared.isdecimal() or int(declared) != actual
+        ):
+            raise ValueError(f"JUnit {key} 声明与用例明细不一致")
+    return counts
+
+
 def junit_result(path, result):
     """校验本轮 JUnit 用例和退出码，保留原始执行错误。
 
@@ -77,8 +126,6 @@ def junit_result(path, result):
         path: 此次命令专用的新报告路径。
         result: 待补充测试计数的命令结果。
     """
-    from xml.etree import ElementTree
-
     if result["status"] == "error":
         return
     try:
@@ -87,25 +134,18 @@ def junit_result(path, result):
         root = ElementTree.parse(path).getroot()
         if root.tag not in {"testsuites", "testsuite"}:
             raise ValueError("JUnit 根元素无效")
-        cases = root.findall(".//testcase")
-        skipped = sum(
-            case.find("skipped") is not None
-            or case.get("status") in {"notrun", "disabled"}
-            for case in cases
-        )
-        failures = sum(
-            case.find("failure") is not None or case.find("error") is not None
-            for case in cases
-        )
+        counts = junit_counts(root)
+        skipped = counts["skipped"] + counts["disabled"]
+        failures = counts["failures"] + counts["errors"]
         result.update(
-            tests=len(cases) - skipped,
+            tests=counts["tests"] - skipped,
             tests_skipped=skipped,
             tests_failed=failures,
             junit=str(path),
         )
-        if not cases or skipped:
+        if not counts["tests"] or skipped:
             raise ValueError("JUnit 用例为空或存在未执行项")
         if bool(failures) != (result["status"] == "fail"):
             raise ValueError("JUnit 失败记录与退出码不一致")
-    except (ElementTree.ParseError, OSError, ValueError) as exc:
+    except (ElementTree.ParseError, OSError, ValueError, RecursionError) as exc:
         result.update(status="error", reason=str(exc))

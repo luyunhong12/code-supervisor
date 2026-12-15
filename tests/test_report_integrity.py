@@ -234,3 +234,64 @@ def test_invalid_pinned_package_name_rejected_before_execution(tmp_path, monkeyp
             tmp_path, {}, dict(requirements="requirements.txt"), tmp_path
         )
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        '<testsuite tests="23"><testcase/></testsuite>',
+        '<testsuite failures="1"><testcase/></testsuite>',
+        '<testsuite errors="1"><testcase/></testsuite>',
+        '<testsuite disabled="1"><testcase/></testsuite>',
+        '<testsuite skipped="1"><testcase/></testsuite>',
+        '<testsuite tests="-1"><testcase/></testsuite>',
+        '<testsuite><testcase status="skipped"/></testsuite>',
+        '<testsuite><testcase status="NOTRUN"/></testsuite>',
+        '<testsuite><testcase status="failed"/></testsuite>',
+        '<testsuite><testcase status="unknown"/></testsuite>',
+        '<testsuites tests="1"><testsuite tests="2"><testcase/></testsuite></testsuites>',
+        "<testsuite><testcase/><error/></testsuite>",
+        "<testsuite><testcase/><extra><testcase/></extra></testsuite>",
+        "<invalid><testcase/></invalid>",
+    ],
+)
+def test_junit_incomplete(tmp_path, monkeypatch, xml):
+    """普通命令与 CTest 都须拒绝不完整或矛盾的成功证据。
+
+    Args:
+        tmp_path: 报告目录。
+        monkeypatch: CTest 模拟边界。
+        xml: 退出码为零时的异常报告。
+    """
+    from code_supervisor.process import junit_result
+
+    path = tmp_path / "report.xml"
+    path.write_text(xml)
+    result = dict(status="pass")
+    junit_result(path, result)
+    assert result["status"] == "error"
+    install_runner(monkeypatch, native, tmp_path, {"ctest.xml": xml})
+    with pytest.raises(CheckError, match="CTest"):
+        native.test_project(tmp_path, tmp_path, {}, tmp_path, "ctest", True)
+
+
+@pytest.mark.parametrize("code", [0, 8])
+def test_junit_nested_counts(tmp_path, monkeypatch, code):
+    """嵌套测试套件按各层计数，不会重复累加。
+
+    Args:
+        tmp_path: 临时目录。
+        monkeypatch: CTest 模拟边界。
+        code: 测试退出码。
+    """
+    failure = "<failure/>" if code else ""
+    xml = (
+        f'<testsuites tests="2" failures="{int(bool(code))}">'
+        '<testsuite tests="1"><testcase status="run"/></testsuite>'
+        f'<testsuite tests="1"><testcase>{failure}</testcase></testsuite></testsuites>'
+    )
+    install_runner(monkeypatch, native, tmp_path, {"ctest.xml": xml}, code)
+    actual, _, count = native.test_project(
+        tmp_path, tmp_path, {}, tmp_path, "ctest", True
+    )
+    assert (actual, count) == (code, 2)
