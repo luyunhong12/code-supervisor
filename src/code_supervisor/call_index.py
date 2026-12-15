@@ -51,6 +51,7 @@ class PythonIndex:
         """
         self.parents = {}
         self.functions = defaultdict(list)
+        self.classes = defaultdict(list)
         self.imports = defaultdict(list)
         self.modules = defaultdict(list)
         self.trees = {}
@@ -77,6 +78,10 @@ class PythonIndex:
             for node in ast.walk(tree):
                 if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
                     self.assigned.add((enclosing(node, self.parents, SCOPES), node.id))
+                elif isinstance(node, ast.ClassDef):
+                    self.classes[
+                        enclosing(node, self.parents, SCOPES), node.name
+                    ].append(node)
                 elif isinstance(node, FUNCTIONS):
                     self.functions[
                         enclosing(node, self.parents, SCOPES), node.name
@@ -99,6 +104,52 @@ class PythonIndex:
                 elif isinstance(node, ast.Call) and symbol(node.func) in PYTHON:
                     self.registrations.append((path, node))
 
+    def class_method(self, target):
+        """解析跨模块的显式静态方法或类方法，拒绝同名模块、动态装饰和重绑定。
+
+        Args:
+            target: 已展开导入别名的类方法限定名。
+        """
+        owner, _, method = target.rpartition(".")
+        seen = set()
+        while owner and owner not in seen and not self.modules.get(owner):
+            seen.add(owner)
+            module, _, name = owner.rpartition(".")
+            paths = self.modules.get(module, [])
+            if len(paths) != 1:
+                break
+            key = (self.trees[paths[0]], name)
+            classes = self.classes.get(key, [])
+            aliases = self.imports.get(key, [])
+            if (
+                key in self.assigned
+                or self.functions.get(key)
+                or len(classes) + len(aliases) != 1
+            ):
+                break
+            if aliases:
+                owner = aliases[0]
+                continue
+            cls = classes[0]
+            key = (cls, method)
+            matches = self.functions.get(key, [])
+            if (
+                cls.decorator_list
+                or key in self.assigned
+                or self.imports.get(key)
+                or len(matches) != 1
+            ):
+                break
+            decorators = matches[0][1].decorator_list
+            if (
+                len(decorators) == 1
+                and isinstance(decorators[0], ast.Name)
+                and decorators[0].id in {"staticmethod", "classmethod"}
+            ):
+                return owner + "." + method, matches[0]
+            break
+        return target, None
+
     def exported(self, target):
         """沿显式模块重导出查找唯一定义，遇到循环、重绑定或歧义即停止。
 
@@ -110,13 +161,19 @@ class PythonIndex:
             seen.add(target)
             module, _, name = target.rpartition(".")
             paths = self.modules.get(module, [])
+            if not paths:
+                return self.class_method(target)
             if len(paths) != 1:
                 break
             scope = self.trees[paths[0]]
             key = (scope, name)
             matches = self.functions.get(key, [])
             aliases = self.imports.get(key, [])
-            if key in self.assigned or len(matches) + len(aliases) != 1:
+            if (
+                key in self.assigned
+                or self.classes.get(key)
+                or len(matches) + len(aliases) != 1
+            ):
                 break
             if matches:
                 return target, matches[0]
@@ -195,6 +252,8 @@ class PythonIndex:
                     break
                 matches = self.functions.get((scope, head), [])
                 aliases = self.imports.get((scope, head), [])
+                if self.classes.get((scope, head)):
+                    break
                 if matches or aliases:
                     if len(matches) + len(aliases) != 1:
                         break

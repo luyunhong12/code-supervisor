@@ -185,3 +185,7 @@ resource-monitor 的主进程模式支持同时设置 min_threads、min_thread_s
 ## 第四十一轮验证
 
 third-party 在摘要证据中保存包内源码路径和语言，分别列出 vendor_sources 和未选入普通源码检查的 vendor_outside_source。根目录散落的未登记源码产生 VENDOR-LOOSE。副本实测识别一个包中的 22 个源码文件，以本地快照建立试验基线，仅验证登记流程，未认证上游来源或排除代码缺陷。
+
+## 第四十二轮验证
+
+Python 回调索引支持通过包重导出和导入别名追踪显式 staticmethod、classmethod。重绑定、同名类、无法唯一解析的模块和未知装饰器不据此展开。72 项调用路径测试通过。实际项目中未定位的外部调用仍需独立核对。

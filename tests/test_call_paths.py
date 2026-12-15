@@ -617,3 +617,41 @@ def test_unresolved_categories(tmp_path):
         for item in reports
         for site in item["unresolved"]
     )
+
+
+@pytest.mark.parametrize("decorator", ["staticmethod", "classmethod"])
+def test_reexport_class_method(tmp_path, decorator):
+    """通过包转发与别名定位类回调的阻塞点。
+
+    Args:
+        tmp_path: 临时项目目录。
+        decorator: 显式方法装饰器。
+    """
+    args = "cls" if decorator == "classmethod" else ""
+    row = review(
+        tmp_path,
+        {
+            "app.py": "from pkg import Timer as T\nnode.create_timer(1,T.tick)",
+            "pkg/__init__.py": "from .work import Worker as Timer",
+            "pkg/work.py": f"import time\nclass Worker:\n @{decorator}\n def tick({args}): time.sleep(1)",
+        },
+    )
+    assert row["status"] == "fail" and row["findings"][0]["file"] == "pkg/work.py"
+
+
+@pytest.mark.parametrize(
+    "extra", ["Worker = other", "class Worker: pass", "Worker = None"]
+)
+def test_class_target_ambiguous(tmp_path, extra):
+    """遇到类重绑定或重名时保留未解析状态。
+
+    Args:
+        tmp_path: 临时项目目录。
+        extra: 造成歧义的模块级定义。
+    """
+    from code_supervisor.call_index import PythonIndex
+
+    (tmp_path / "work.py").write_text(
+        "class Worker:\n @staticmethod\n def tick(): pass\n" + extra
+    )
+    assert PythonIndex(tmp_path, ["work.py"]).exported("work.Worker.tick")[1] is None
