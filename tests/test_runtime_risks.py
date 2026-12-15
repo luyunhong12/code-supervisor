@@ -868,3 +868,80 @@ def test_thread_drift(tmp_path):
     )
     assert row["status"] == "fail" and row["growth"]["threads"]["drift"] == 1
     assert row["findings"][0]["rule"] == "RESOURCE-DRIFT"
+
+
+@pytest.mark.parametrize(
+    "received", [["a", "b"], ["a"], ["b", "a"], ["a", "b", "b"], [], ["a", "c"]]
+)
+def test_flow_sequence(received):
+    """同一条消息经过多节点需保持次序、身份与数量。
+
+    Args:
+        received: 末端记录的标识。
+    """
+    from code_supervisor.acceptance import flow_issues, validate_ros
+
+    options = dict(
+        ros_flows={
+            "x": dict(nodes=["tx", "bridge", "rx"], min_messages=2, min_processes=2)
+        }
+    )
+    validate_ros(options)
+    rows = [
+        dict(node="tx", pid=2, messages=["a", "b"]),
+        dict(node="bridge", pid=3, messages=["a", "b"]),
+        dict(node="rx", pid=3, messages=received),
+    ]
+    issues = list(flow_issues(dict(ros_flows={"x": rows}), options))
+    assert [item["rule"] for item in issues] == (
+        [] if received == ["a", "b"] else ["ROS-FLOW"]
+    )
+
+
+@pytest.mark.parametrize(
+    "fault", ["missing", "pid", "single", "duplicate", "empty", "route"]
+)
+def test_flow_evidence(fault):
+    """证据不完整不得充当有效观测。
+
+    Args:
+        fault: 异常证据类型。
+    """
+    from code_supervisor.acceptance import flow_issues, validate_ros
+    from code_supervisor.tasks import CheckError
+
+    options = dict(
+        ros_flows={"x": dict(nodes=["tx", "rx"], min_messages=2, min_processes=2)}
+    )
+    rows = [
+        dict(node="tx", pid=1, messages=["a", "b"]),
+        dict(node="rx", pid=2, messages=["a", "b"]),
+    ]
+    if fault == "missing":
+        rows = []
+    elif fault == "pid":
+        rows[0]["pid"] = True
+    elif fault == "single":
+        rows[0]["pid"] = 2
+    elif fault == "duplicate":
+        rows[0]["messages"] = ["a", "a"]
+    elif fault == "empty":
+        rows[1]["messages"] = [""]
+    else:
+        rows.reverse()
+    with pytest.raises(CheckError):
+        list(flow_issues(dict(ros_flows={"x": rows}), options))
+    options["ros_flows"]["x"]["min_processes"] = True
+    with pytest.raises(ValueError):
+        validate_ros(options)
+
+
+@pytest.mark.parametrize("name", ["acceptance", "stability"])
+def test_ros_flow_validation(name):
+    """只配置消息流时也应在执行项目前拒绝错误的输入。
+
+    Args:
+        name: 单轮或多轮运行入口。
+    """
+    with pytest.raises(ValueError, match="ros_flows"):
+        validate_settings({name: dict(ros_flows={})})

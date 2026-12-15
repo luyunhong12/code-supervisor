@@ -64,6 +64,24 @@ def validate_ros(options):
     Args:
         options: 单次或多轮验收设置。
     """
+    if "ros_flows" in options:
+        flows = options["ros_flows"]
+        if not isinstance(flows, dict) or not flows:
+            raise ValueError("ros_flows 需要非空映射")
+        for name, spec in flows.items():
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or not isinstance(spec, dict)
+                or set(spec) != {"nodes", "min_messages", "min_processes"}
+                or not valid_states(spec["nodes"])
+                or len(set(spec["nodes"])) != len(spec["nodes"])
+                or type(spec["min_messages"]) is not int
+                or spec["min_messages"] < 1
+                or type(spec["min_processes"]) is not int
+                or not 1 <= spec["min_processes"] <= len(spec["nodes"])
+            ):
+                raise ValueError("ros_flows 需要唯一有序节点以及有效的最少消息和进程数")
     for field in ("ros_topics", "ros_states"):
         if field not in options:
             continue
@@ -91,6 +109,55 @@ def valid_states(values):
         and len(values) >= 2
         and all(isinstance(value, str) and value.strip() for value in values)
     )
+
+
+def flow_issues(data, options):
+    """按节点核对进程数量、本轮消息的身份、顺序和完整性。
+
+    Args:
+        data: 项目命令记录的逐节点观测。
+        options: 预期节点顺序和样本下限。
+    """
+    observed = data.get("ros_flows")
+    for name, spec in options.get("ros_flows", {}).items():
+        hops = observed.get(name) if isinstance(observed, dict) else None
+        if not isinstance(hops, list) or not hops:
+            raise CheckError(f"消息流 {name} 缺少逐节点记录")
+        for row in hops:
+            if (
+                not isinstance(row, dict)
+                or type(row.get("pid")) is not int
+                or row["pid"] < 1
+                or not isinstance(row.get("node"), str)
+                or not row["node"].strip()
+                or not isinstance(row.get("messages"), list)
+                or any(not isinstance(m, str) or not m.strip() for m in row["messages"])
+            ):
+                raise CheckError(f"消息流 {name} 的节点、进程或消息序列无效")
+        if [row["node"] for row in hops] != spec["nodes"]:
+            raise CheckError(f"消息流 {name} 的节点路径不完整或顺序不符")
+        if len({row["pid"] for row in hops}) < spec["min_processes"]:
+            raise CheckError(f"消息流 {name} 观测到的独立进程数不足")
+        baseline = hops[0]["messages"]
+        if len(baseline) < spec["min_messages"] or len(set(baseline)) != len(baseline):
+            raise CheckError(f"消息流 {name} 发送样本不足或基准标识重复")
+        for row in hops[1:]:
+            actual = row["messages"]
+            if actual != baseline:
+                index = next(
+                    (
+                        i
+                        for i, pair in enumerate(zip(baseline, actual))
+                        if pair[0] != pair[1]
+                    ),
+                    min(len(baseline), len(actual)),
+                )
+                yield finding(
+                    "",
+                    1,
+                    "ROS-FLOW",
+                    f"{name} 的 {row['node']} 从第 {index+1} 条开始不一致，预期 {len(baseline)} 条，观测 {len(actual)} 条",
+                )
 
 
 def ros_issues(data, options):
@@ -204,6 +271,7 @@ def acceptance(root, files, options, output):
                 finding("", 1, "PERFORMANCE", f"{name}={value} 低于 {lower[name]}")
             )
     issues.extend(ros_issues(data, options))
+    issues.extend(flow_issues(data, options))
     durations = recovery_times(
         data, options.get("recovery_ms", {}), issues, options.get("min_recoveries")
     )

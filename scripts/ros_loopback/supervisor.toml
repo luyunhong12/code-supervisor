@@ -13,3 +13,4 @@ report = "observed.json"
 timeout = 25
 required_checks = ["discovered", "overlap"]
 minimums = { callback_threads = 2, subscriptions = 2 }
+ros_flows = { loopback = { nodes = ["source", "sink"], min_messages = 5, min_processes = 2 } }

@@ -104,6 +104,7 @@ OPTIONS = {
         "rounds",
         "minimums",
         "ros_topics",
+        "ros_flows",
         "ros_states",
         "recovery_ms",
         "min_recoveries",
@@ -169,6 +170,7 @@ OPTIONS = {
         "limits",
         "minimums",
         "ros_topics",
+        "ros_flows",
         "ros_states",
         "recovery_ms",
         "min_recoveries",
@@ -244,7 +246,7 @@ def validate_settings(settings):
                 or len(required) != len(set(required))
             ):
                 raise ValueError("required_checks 必须是不重复的非空判据名称列表")
-        if "ros_topics" in options or "ros_states" in options:
+        if {"ros_topics", "ros_states", "ros_flows"}.intersection(options):
             from .acceptance import validate_ros
 
             validate_ros(options)
