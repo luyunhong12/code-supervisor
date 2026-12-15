@@ -7,6 +7,7 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "config-contracts": ("config_contracts", "contracts", None, "full", False),
     "ros2-lifecycle": ("lifecycle", "lifecycle", None, "full", False),
     "python-cleanup": ("cleanup", "cleanup", "python", "full", False),
     "python-lock-order": ("lock_order", "check", "python", "full", False),
@@ -70,6 +71,7 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "config-contracts": {"config", "rules"},
     "ros2-lifecycle": set(),
     "python-cleanup": set(),
     "python-lock-order": {"locks"},
@@ -193,6 +195,10 @@ def validate_settings(settings):
                     )
                 ):
                     raise ValueError(f"{field} 必须为非空的非负有限数值映射")
+        if name == "config-contracts":
+            from .config_contracts import validate
+
+            validate(options)
         if name == "stability" and (
             type(options.get("rounds", 3)) is not int
             or not 2 <= options.get("rounds", 3) <= 1000

@@ -258,3 +258,19 @@ ros2-callbacks 对同一语句块上一句新建的空列表，识别将 append 
 [settings.ros2-lifecycle]
 files = ["src/demo/main.cpp", "src/demo/view.py"]
 ```
+
+## 生成工程草稿和检查跨参数关系
+
+在目标目录运行 `supervisor init --detect`，也可指定项目目录。该操作只读取文件并新建 supervisor.toml，不覆盖已有文件。草稿按源码、包清单和构建线索选择基础检查，并将需要确认的工具写成建议注释。请审阅生成的范围并配置实际 tests 命令。工具不会推断 ROS 发行版、安装依赖或执行项目代码。
+
+将 config-contracts 加入 checks，使用以下显式规则检查工程内 YAML、JSON 或 TOML。路径按点分隔，只支持映射中的键。所有规则指定的字段都是必填项。类型为 integer、number、string 或 boolean。数值支持闭区间 min、max 和相对于另一字段的 gt、ge、lt、le 比较。choices 是同类型候选值列表。重复键会报告执行错误。
+
+```toml
+[settings.config-contracts]
+config = "settings.yaml"
+rules = [
+  {path = "node.poll_ms", type = "integer", min = 10, max = 1000},
+  {path = "node.stale_ms", type = "integer", gt = "node.poll_ms"},
+  {path = "node.mode", type = "string", choices = ["slow", "fast"]}
+]
+```

@@ -484,7 +484,10 @@ def main():
         help="新增问题返回 1；范围不可比或证据不完整返回 2",
     )
     init = sub.add_parser("init", help="创建项目配置，不覆盖已有文件")
-    init.add_argument("project", type=Path)
+    init.add_argument("project", type=Path, nargs="?", default=Path("."))
+    init.add_argument(
+        "--detect", action="store_true", help="扫描项目并生成可审阅的检查配置"
+    )
     init.add_argument(
         "--language",
         choices=(
@@ -550,6 +553,18 @@ def main():
         if args.action == "init":
             if not args.project.is_dir():
                 raise ValueError("项目目录不存在")
+            if args.detect:
+                from .detect import draft
+
+                if args.language != "auto":
+                    raise ValueError("--detect 与显式 --language 不能同时使用")
+                text = draft(args.project)
+                with (args.project / "supervisor.toml").open(
+                    "x", encoding="utf-8"
+                ) as stream:
+                    stream.write(text)
+                print(text)
+                return 0
             with (args.project / "supervisor.toml").open(
                 "x", encoding="utf-8"
             ) as stream:

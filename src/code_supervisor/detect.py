@@ -1,0 +1,92 @@
+"""识别工程结构并生成可审阅的配置草稿。"""
+
+import re
+import tomlkit
+from .config import walk, source_language
+
+
+def draft(root):
+    """通过目录、构建清单和源码线索推荐检查，不导入工程代码。
+
+    Args:
+        root: 待初始化的项目根目录。
+    """
+    manifests = []
+    features = set()
+    languages = set()
+    for path in walk(root):
+        rel = path.relative_to(root)
+        if any(
+            part in {"third_party", "external", "third-party"} for part in rel.parts
+        ):
+            features.add("第三方源码")
+        if path.name == "package.xml":
+            manifests.append(rel.as_posix())
+            features.add("ROS 2 候选包")
+        if path.suffix in {".yaml", ".yml"}:
+            features.add("YAML")
+        if path.name.endswith((".launch.py", "_launch.py")):
+            features.add("Launch")
+        language = source_language(path)
+        if language:
+            languages.add(language)
+        if not language and path.name not in {"CMakeLists.txt", "package.xml"}:
+            continue
+        text = path.read_text(errors="replace")
+        if re.search(r"std::(?:thread|jthread|mutex)|threading\.", text):
+            features.add("多线程")
+        if re.search(r"ament_add_gtest|gtest/|GoogleTest", text):
+            features.add("GoogleTest")
+        if "launch_testing" in text:
+            features.add("launch_testing")
+        for version in re.findall(r"(?:cxx_std_|CMAKE_CXX_STANDARD\s+)(\d+)", text):
+            features.add("C++" + version)
+    checks = []
+    suggestions = set()
+    if "python" in languages:
+        checks.extend(["python-docs", "black", "ruff"])
+        suggestions.update(["pyright", "python-cleanup", "mutator"])
+    if "cpp" in languages:
+        checks.append("cpp-docs")
+        suggestions.update(
+            [
+                "clang-tidy",
+                "cpp-coverage",
+                "cpp-sanitizers",
+                "cpp-build",
+                "cpp-mutation",
+            ]
+        )
+        if "多线程" in features:
+            suggestions.add("cpp-thread")
+    if "javascript" in languages:
+        suggestions.update(["js-types", "js-coverage", "js-mutation", "eslint"])
+        checks.append("frontend-docs")
+    if "YAML" in features:
+        suggestions.add("config-contracts")
+    if "第三方源码" in features:
+        suggestions.add("dependencies")
+    if manifests:
+        checks.append("ros2-packages")
+        suggestions.update(
+            ["ros2-graph", "ros2-parameters", "ros2-callbacks", "ros2-lifecycle"]
+        )
+        if "Launch" in features:
+            checks.append("ros2-launch")
+    if not checks:
+        raise ValueError("未发现可识别的源码或包清单，请手动选择语言")
+    checks.append("parameter-docs")
+    doc = tomlkit.document()
+    doc.add(tomlkit.comment("扫描线索 " + ", ".join(sorted(languages | features))))
+    doc.add(
+        tomlkit.comment("建议按工程实际配置后启用 " + ", ".join(sorted(suggestions)))
+    )
+    doc.add(tomlkit.comment("请补充真实 tests 命令，确认工具和源码范围"))
+    doc["version"] = 1
+    doc["source"] = ["."]
+    doc["checks"] = checks
+    doc["required"] = {"full": ["tests"], "deep": ["tests"]}
+    doc["settings"] = {"parameter-docs": {"paths": []}}
+    if manifests:
+        doc["settings"]["ros2-packages"] = {"paths": manifests}
+    return tomlkit.dumps(doc)
