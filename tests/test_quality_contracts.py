@@ -310,3 +310,39 @@ def test_parser_cache_in_isolated_checkout(tmp_path, monkeypatch):
     monkeypatch.setenv("SUPERVISOR_PARSER_CACHE", "missing")
     with pytest.raises(CheckError, match="缓存目录无效"):
         quality.setup_parsers()
+
+
+def test_mutation_resume(tmp_path):
+    """验证分批、续跑、日志损坏和输入变化。
+
+    Args:
+        tmp_path: 临时证据目录。
+    """
+    (tmp_path / "a.py").write_text("def f(a,b):\n    return a + b + 2\n")
+    (tmp_path / "test_a.py").write_text(
+        "from a import f\ndef test_add():\n    assert f(2,3) == 7\n"
+    )
+    options = dict(
+        inputs=["a.py", "test_a.py"], pytest_args=["test_a.py"], _batch_size=1
+    )
+    files = {"a.py": "python"}
+    first = tmp_path / "first"
+    first.mkdir()
+    result = quality.mutator(tmp_path, files, options, first)
+    assert result["status"] == "error" and result["executed"] == 1
+    options.update(_resume=str(first), _batch_size=100)
+    second = tmp_path / "second"
+    second.mkdir()
+    result = quality.mutator(tmp_path, files, options, second)
+    assert (
+        result["resumed"] == 1
+        and result["completed"] >= 2
+        and result["status"] == "pass"
+    )
+    (first / "mutant-0.log").write_text("changed")
+    previous = quality.checkpoint(second, options, ["a.py"])
+    row = next(iter(previous.values()))
+    assert not quality.restore_mutant({"file": "a.py"}, row, second / "unused.log")
+    (second / "snapshot.json").write_text("{}")
+    with pytest.raises(CheckError, match="已变化"):
+        quality.checkpoint(second, options, ["a.py"])

@@ -309,6 +309,25 @@ def check(args):
         raise ValueError("项目目录不存在")
     config = args.config.resolve() if args.config else root / "supervisor.toml"
     cfg = load(root, config)
+    if (
+        getattr(args, "resume_mutator", None)
+        or getattr(args, "mutation_batch_size", None) is not None
+    ):
+        if (
+            "mutator" not in cfg["checks"]
+            or args.profile != "deep"
+            or not args.run_commands
+        ):
+            raise ValueError(
+                "变异分批和续跑要求启用 mutator 并指定 --profile deep --run-commands"
+            )
+        if args.mutation_batch_size is not None and args.mutation_batch_size < 1:
+            raise ValueError("变异批次大小必须为正整数")
+        options = cfg["settings"].setdefault("mutator", {})
+        options["_batch_size"] = args.mutation_batch_size
+        options["_resume"] = (
+            str(args.resume_mutator.resolve()) if args.resume_mutator else None
+        )
     files = discover(root, cfg)
     if not files and "ros2-packages" in cfg["checks"]:
         from .config import walk
@@ -516,6 +535,14 @@ def main():
     )
     run.add_argument("--config", type=Path)
     run.add_argument("--output", type=Path)
+    run.add_argument(
+        "--mutation-batch-size",
+        type=int,
+        help="本批最多新执行的 Python 变异数，未完成时返回 2",
+    )
+    run.add_argument(
+        "--resume-mutator", type=Path, help="仅使用可信的本机上次 mutator 证据目录续跑"
+    )
     run.add_argument("--profile", choices=tuple(PROFILE_ORDER), default="quick")
     run.add_argument(
         "--run-commands",

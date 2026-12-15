@@ -1,6 +1,8 @@
 """原版 crapper/dryer/mutator 的专用适配及隔离覆盖率测量。"""
 
 import ast
+import hashlib
+import importlib.metadata
 from dataclasses import asdict
 import json
 import os
@@ -206,6 +208,75 @@ def dryer(root, files, options, output):
     )
 
 
+def checkpoint(output, options, names):
+    """保存输入指纹，只从显式指定的可信目录读取完整的历史结果。
+
+    Args:
+        output: 本批输出目录。
+        options: 变异配置和命令行分批参数。
+        names: 当前选中的变异文件。
+    """
+    snapshot_path = output / "snapshot.json"
+    previous = options.get("_resume")
+    if not snapshot_path.exists() and not previous:
+        return {}
+    identity = dict(
+        snapshot=hashlib.sha256(snapshot_path.read_bytes()).hexdigest(),
+        options={k: v for k, v in options.items() if not k.startswith("_")},
+        files=list(names),
+        python=sys.version,
+        runner=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        packages=sorted(
+            (d.name, d.version) for d in importlib.metadata.distributions() if d.name
+        ),
+    )
+    current = Path(save(output, "checkpoint", identity))
+    if not previous:
+        return {}
+    folder = Path(previous)
+    if (folder / "checkpoint.json").read_bytes() != current.read_bytes():
+        raise CheckError("变异续跑的输入、配置或工具环境已变化")
+    records = {}
+    with (folder / "mutator-progress.jsonl").open(encoding="utf-8") as stream:
+        for line in stream:
+            if not line.endswith("\n"):
+                break
+            row = json.loads(line)
+            expected = {"survived": 0, "killed": 1}.get(row["outcome"])
+            if (
+                expected is not None
+                and row.get("returncode") == expected
+                and row.get("log_sha256")
+            ):
+                if (
+                    Path(row["log"]).parent == folder
+                    and Path(row["log"]).suffix == ".log"
+                ):
+                    records[row["mutation_id"]] = row
+    return records
+
+
+def restore_mutant(record, previous, destination):
+    """复核位置和日志摘要，将有效证据复制到新批次。
+
+    Args:
+        record: 本批重新生成的变异位置。
+        previous: 旧批次的候选结果。
+        destination: 新日志文件。
+    """
+    if not previous or any(previous.get(k) != v for k, v in record.items()):
+        return False
+    log = Path(previous["log"])
+    if not log.is_file() or log.is_symlink():
+        return False
+    data = log.read_bytes()
+    if hashlib.sha256(data).hexdigest() != previous["log_sha256"]:
+        return False
+    destination.write_bytes(data)
+    record.update(previous, log=str(destination), resumed=True)
+    return True
+
+
 def mutator(root, files, options, output):
     """使用原版变异位置生成器，在隔离副本逐个变异并执行实际测试。
 
@@ -237,7 +308,9 @@ def mutator(root, files, options, output):
     journal = output / "mutator-progress.jsonl"
     journal.touch(exist_ok=False)
     budget = options.get("max_mutants", 100)
-    executed = 0
+    previous = checkpoint(output, options, names)
+    batch = options.get("_batch_size") or budget
+    executed = resumed = 0
     for name in names:
         path = work / name
         original = path.read_bytes()
@@ -260,7 +333,13 @@ def mutator(root, files, options, output):
             )
             if not (line_parser.translate_lines({site.line}) & covered_lines):
                 record["outcome"] = "uncovered"
-            elif executed >= budget:
+            elif restore_mutant(
+                record,
+                previous.get(site.mutation_id),
+                output / f"resumed-{resumed}.log",
+            ):
+                resumed += 1
+            elif executed >= min(budget, batch):
                 record["outcome"] = "budget-exhausted"
             else:
                 mutated = (
@@ -288,6 +367,10 @@ def mutator(root, files, options, output):
                         for key in ("log", "seconds", "returncode", "reason"):
                             if key in result:
                                 record[key] = result[key]
+                        if "log" in record and Path(record["log"]).is_file():
+                            record["log_sha256"] = hashlib.sha256(
+                                Path(record["log"]).read_bytes()
+                            ).hexdigest()
                         executed += 1
                     finally:
                         path.write_bytes(original)
@@ -299,13 +382,14 @@ def mutator(root, files, options, output):
         for r in outcomes
         if r["outcome"] in {"survived", "uncovered"}
     ]
-    incomplete = not executed or any(
+    incomplete = not (executed or resumed) or any(
         r["outcome"] in {"budget-exhausted", "error"} for r in outcomes
     )
     return dict(
         status="error" if incomplete else "fail" if issues else "pass",
         findings=issues,
         executed=executed,
+        resumed=resumed,
         budget=budget,
         completed=sum(r["outcome"] in {"killed", "survived"} for r in outcomes),
         progress=str(journal),
