@@ -8,6 +8,40 @@ from .config import inside
 from .tasks import CheckError, argv, run, save, snapshot
 
 
+def recovery_times(data, limits, issues):
+    """核对本轮故障、检测、恢复事件顺序并记录超时。
+
+    Args:
+        data: 项目生成的验收证据。
+        limits: 场景名和恢复时限毫秒数。
+        issues: 本轮问题列表。
+    """
+    durations = {}
+    events = data.get("recovery", {})
+    for scenario, limit in limits.items():
+        event = events.get(scenario) if isinstance(events, dict) else None
+        if not isinstance(event, dict):
+            raise CheckError(f"缺少恢复场景 {scenario}")
+        times = [event.get(key) for key in ("fault_ms", "detected_ms", "recovered_ms")]
+        if (
+            any(type(t) not in {int, float} or not math.isfinite(t) for t in times)
+            or not 0 <= times[0] <= times[1] <= times[2]
+        ):
+            raise CheckError(f"{scenario} 故障、检测、恢复时间无效或顺序错误")
+        elapsed = times[2] - times[0]
+        durations[scenario] = elapsed
+        if elapsed > limit:
+            issues.append(
+                finding(
+                    "",
+                    1,
+                    "RECOVERY-TIMEOUT",
+                    f"{scenario} 恢复耗时 {elapsed} 毫秒超过 {limit}",
+                )
+            )
+    return durations
+
+
 def acceptance(root, files, options, output):
     """在隔离副本运行项目验收，读取本轮新生成的布尔检查与数值指标。
 
@@ -59,11 +93,13 @@ def acceptance(root, files, options, output):
             raise CheckError(f"验收指标缺失或非有限：{name}")
         if value > limit:
             issues.append(finding("", 1, "PERFORMANCE", f"{name}={value} 超过 {limit}"))
+    durations = recovery_times(data, options.get("recovery_ms", {}), issues)
     if code and not issues:
         raise CheckError("验收命令失败但报告声称全部通过")
     return dict(
         status="fail" if issues else "pass",
         findings=issues,
+        recovery_ms=durations,
         evidence=save(output, "acceptance", data),
         scope="项目定义的业务、性质或性能判据；不能自动推断物理模型是否真实",
     )
@@ -82,12 +118,14 @@ def stability(root, files, options, output):
     limits = options.get("limits")
     if not limits:
         raise CheckError("稳定性检查需要声明非空指标上限 limits")
-    issues, samples = [], []
+    issues, samples, slowest = [], [], {}
     for index in range(1, rounds + 1):
         folder = output / f"round-{index}"
         folder.mkdir()
         result = acceptance(root, files, options, folder)
         metrics = json.loads((folder / "acceptance.json").read_text())["metrics"]
+        for key, elapsed in result["recovery_ms"].items():
+            slowest[key] = max(slowest.get(key, 0), elapsed)
         samples.append({key: metrics[key] for key in limits})
         for issue in result["findings"]:
             issues.append(dict(issue, message=f"第 {index} 轮 {issue['message']}"))
@@ -103,6 +141,7 @@ def stability(root, files, options, output):
         findings=issues,
         rounds=rounds,
         metrics=summary,
+        recovery_ms=slowest,
         evidence=save(output, "stability", samples),
         scope="重复隔离验收，指标由项目命令测量；不证明单进程长期稳定性",
     )

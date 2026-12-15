@@ -1,0 +1,433 @@
+"""跨文件回调、共享字段、资源清理和风险清单回归测试。"""
+
+import json
+
+import pytest
+
+from code_supervisor.adapters import advanced_checks, validate_settings
+from code_supervisor.cli import write_report
+from code_supervisor.inventory import completeness
+
+
+def review(root, sources, name="ros2-callbacks", **options):
+    """写入测试工程并仅执行静态检查。
+
+    Args:
+        root: 临时项目路径。
+        sources: 文件名和内容。
+        name: 检查器。
+        options: 检查设置。
+    """
+    files = {}
+    for path, body in sources.items():
+        (root / path).parent.mkdir(exist_ok=True, parents=True)
+        (root / path).write_text(body)
+        files[path] = "python" if path.endswith(".py") else "cpp"
+    cfg = dict(checks=[name], settings={name: options})
+    validate_settings(cfg["settings"])
+    return advanced_checks(root, cfg, files, root, "full", False)[0]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import pkg.work as w\nnode.create_timer(1,w.tick)",
+        "from .work import tick as cb\nnode.create_timer(1,cb)",
+    ],
+)
+def test_imports_and_recursion(tmp_path, source):
+    """跟踪导入别名和递归，核对诊断位于实际等待点。
+
+    Args:
+        tmp_path: 临时目录。
+        source: 入口源码。
+    """
+    row = review(
+        tmp_path,
+        {
+            "pkg/main.py": source,
+            "pkg/work.py": "from time import sleep as delay\ndef tick(): helper()\ndef helper():\n tick()\n delay(1)",
+            "other/work.py": "def tick(): pass",
+        },
+    )
+    assert row["status"] == "fail", row
+    (issue,) = row["findings"]
+    assert issue["file"] == "pkg/work.py" and issue["line"] == 5
+    assert [item["target"] for item in issue["call_chain"]] == ["helper", "time.sleep"]
+
+
+def test_scopes(tmp_path):
+    """不同类的同名方法和未调用嵌套定义互不影响。
+
+    Args:
+        tmp_path: 临时目录。
+    """
+    row = review(
+        tmp_path,
+        {"node.py": """class A:
+ def start(self): self.create_timer(1,self.tick)
+ def tick(self): self.run()
+ def run(self):
+  def nested(): time.sleep(1)
+class B:
+ def tick(self): time.sleep(1)
+ def run(self): time.sleep(1)
+"""},
+    )
+    assert row["status"] == "pass", row
+
+
+@pytest.mark.parametrize("callback", ["[]{ process(); }", "process"])
+def test_cpp(tmp_path, callback):
+    """C++ 跨文件查找限定名称，避免命中其他命名空间。
+
+    Args:
+        tmp_path: 临时目录。
+        callback: 注册的表达式。
+    """
+    row = review(
+        tmp_path,
+        {
+            "main.cpp": f"namespace app {{ void start(){{ create_wall_timer(period,{callback}); }} }}",
+            "work.cpp": "namespace app { void process(){ helper(); } void helper(){ std::this_thread::sleep_for(d); } }",
+            "other.cpp": "namespace other { void process(){ foo.wait(); } }",
+        },
+    )
+    assert row["status"] == "fail", row
+    (issue,) = row["findings"]
+    assert (
+        issue["file"] == "work.cpp"
+        and issue["call_chain"][-1]["target"] == "std::this_thread::sleep_for"
+    )
+
+
+def test_ambiguous(tmp_path):
+    """重复定义不能随意选择一个回调入口。
+
+    Args:
+        tmp_path: 临时目录。
+    """
+    row = review(
+        tmp_path,
+        {
+            "main.cpp": "void start(){create_wall_timer(period,tick);}",
+            "a.cpp": "void tick(){}",
+            "b.cpp": "void tick(int a){f.wait();}",
+        },
+    )
+    assert row["status"] == "error" and row["exceptions"]
+
+
+@pytest.mark.parametrize("guard,expected", [("self.lock", 0), ("self.other", 1)])
+def test_shared(tmp_path, guard, expected):
+    """跨 helper 传递保护锁，发现未共享相同保护锁的读写。
+
+    Args:
+        tmp_path: 临时目录。
+        guard: 读取端保护锁。
+        expected: 需要复核的字段数。
+    """
+    row = review(
+        tmp_path,
+        {"node.py": f"""class Node:
+ def start(self):
+  self.create_timer(1,self.tick)
+  self.create_subscription(T,'x',self.read,1)
+ def tick(self):
+  with self.lock: self.update()
+ def update(self): self.count += 1
+ def read(self,msg):
+  with {guard}: print(self.count)
+"""},
+        guard_locks=["self.lock", "self.other"],
+    )
+    assert row["status"] == "pass"
+    assert [item["rule"] for item in row["exceptions"]] == ["ROS-SHARED"] * expected
+
+
+@pytest.mark.parametrize(
+    "body,rules",
+    [
+        ("with open(p) as f: read(f)", []),
+        ("f=open(p)\ntry: read(f)\nfinally: f.close()", []),
+        ("f=open(p)\nread(f)\nf.close()", ["PY-CLEANUP"]),
+        ("f=open(p)\nif done: return\nf.close()", ["PY-CLEANUP"]),
+        ("f=open(p)\nreturn f", []),
+        ("try: read()\nexcept Exception: pass", ["PY-SILENT-EXCEPT"]),
+        ("try: read()\nexcept: ...", ["PY-SILENT-EXCEPT"]),
+        ("try: read()\nexcept ValueError: pass", []),
+        ("try: read()\nexcept Exception: raise", []),
+    ],
+)
+def test_cleanup(tmp_path, body, rules):
+    """检查文件清理路径和空宽泛异常处理。
+
+    Args:
+        tmp_path: 临时目录。
+        body: 示例函数体。
+        rules: 预期规则。
+    """
+    from textwrap import indent
+
+    row = review(
+        tmp_path, {"app.py": "def run():\n" + indent(body, " ")}, "python-cleanup"
+    )
+    assert row["status"] == ("fail" if rules else "pass"), row
+    assert [item["rule"] for item in row["findings"]] == rules
+
+
+def test_priorities(tmp_path):
+    """检查风险排序、链路展示和未完成证据提示。
+
+    Args:
+        tmp_path: 临时目录。
+    """
+    row = review(
+        tmp_path,
+        {
+            "a.py": "def tick(): work()\ndef work(): time.sleep(1)\nnode.create_timer(1,tick)"
+        },
+    )
+    report = dict(
+        root=str(tmp_path),
+        profile="full",
+        files={"a.py": "python"},
+        version="test",
+        exit_code=2,
+        inventory=dict(
+            languages=["python"],
+            input_hashes={},
+            outside_source=[],
+            package_manifests=[],
+        ),
+        results=[
+            row,
+            dict(id="tests", status="error", reason="工具缺失"),
+            dict(id="later", status="not-run", selected=False),
+        ],
+    )
+    report["completeness"] = completeness(dict(checks=[row["id"]], commands=[]), report)
+    write_report(tmp_path, report)
+    assert [
+        item["priority"]
+        for item in json.loads((tmp_path / "report.json").read_text())["risks"]
+    ] == ["P0", "P1"]
+    for ext in ("txt", "html"):
+        content = (tmp_path / f"report.{ext}").read_text()
+        assert "→ a.py:1 work" in content and "→ a.py:2 time.sleep" in content
+
+
+def test_bind_member(tmp_path):
+    """跟踪绑定的成员函数和类外实现。
+
+    Args:
+        tmp_path: 临时目录。
+    """
+    row = review(
+        tmp_path,
+        {
+            "node.hpp": "class C { void start(){create_wall_timer(d,std::bind(&C::tick,this));} void tick(); void poll(); };",
+            "node.cpp": "void C::tick(){this->poll();} void C::poll(){f.wait();}",
+        },
+    )
+    assert row["status"] == "fail", row
+    assert [site["target"] for site in row["findings"][0]["call_chain"]] == [
+        "this->poll",
+        "f.wait",
+    ]
+
+
+@pytest.mark.parametrize("prefix,status", [("await ", "fail"), ("", "pass")])
+def test_coroutine(tmp_path, prefix, status):
+    """创建协程不会立即执行协程体。
+
+    Args:
+        tmp_path: 临时目录。
+        prefix: 是否等待协程。
+        status: 预期结论。
+    """
+    row = review(
+        tmp_path,
+        {
+            "app.py": f"async def tick(): {prefix}helper()\nasync def helper(): time.sleep(1)\nnode.create_timer(1,tick)"
+        },
+    )
+    assert row["status"] == status, row
+
+
+@pytest.mark.parametrize("update", ["self.items[0]=1", "self.items.append(1)"])
+def test_container(tmp_path, update):
+    """识别通过字段容器进行的共享写入。
+
+    Args:
+        tmp_path: 临时目录。
+        update: 更新容器的语句。
+    """
+    row = review(
+        tmp_path,
+        {"node.py": f"""class Node:
+ def start(self):
+  self.create_timer(1,self.tick)
+  self.create_timer(1,self.read)
+ def tick(self): {update}
+ def read(self): print(self.items)
+"""},
+    )
+    assert row["exceptions"][0]["rule"] == "ROS-SHARED"
+
+
+def test_shadowed(tmp_path):
+    """局部重绑定时不能把外部同名函数作为已确认目标。
+
+    Args:
+        tmp_path: 临时目录。
+    """
+    row = review(
+        tmp_path,
+        {
+            "app.py": "def work(): time.sleep(1)\ndef tick():\n work=lookup()\n work()\nnode.create_timer(1,tick)"
+        },
+    )
+    assert row["status"] == "pass"
+    assert json.loads((tmp_path / "ros2-callbacks/callbacks.json").read_text())[0][
+        "unresolved"
+    ]
+
+
+@pytest.mark.parametrize(
+    "decl,call",
+    [
+        ("Worker w", "w.run()"),
+        ("Worker *w", "w->run()"),
+        ("std::unique_ptr<Worker> w", "w->run()"),
+        ("std::shared_ptr<Worker> w", "this->w->run()"),
+    ],
+)
+def test_member_types(tmp_path, decl, call):
+    """跨类解析对象及原始和智能指针。
+
+    Args:
+        tmp_path: 临时目录。
+        decl: 字段声明。
+        call: 调用表达式。
+    """
+    row = review(
+        tmp_path,
+        {
+            "n.hpp": f"namespace app {{ class N {{ {decl}; void start(){{create_wall_timer(d,[this](){{{call};}});}} }}; }}",
+            "worker.cpp": "namespace app { void Worker::run(){future.wait();} }",
+        },
+    )
+    assert row["status"] == "fail", row
+    assert row["findings"][0]["file"] == "worker.cpp"
+    assert row["calls"] == dict(resolved=1, blocking=1, unresolved=0)
+
+
+def test_shadowed_field(tmp_path):
+    """局部变量遮蔽成员时避免错误关联。
+
+    Args:
+        tmp_path: 临时目录。
+    """
+    row = review(
+        tmp_path,
+        {
+            "n.cpp": "class N { Worker w; void start(){create_wall_timer(d,[this](){ Other w; w.run(); });} }; void Worker::run(){f.wait();}"
+        },
+    )
+    assert row["status"] == "pass" and row["calls"]["unresolved"] == 1
+
+
+@pytest.mark.parametrize(
+    "guard,expected",
+    [
+        ("", 1),
+        ("std::lock_guard<std::mutex> lock(m);", 0),
+        ("std::scoped_lock lock{m};", 0),
+        ("{std::scoped_lock lock(m);}", 1),
+        ("std::scoped_lock lock(other);", 1),
+    ],
+)
+def test_cpp_shared(tmp_path, guard, expected):
+    """类外定义与匿名回调共享字段，保护锁仅在语句块内有效。
+
+    Args:
+        tmp_path: 临时目录。
+        guard: 写入前的锁语句。
+        expected: 预期复核项数量。
+    """
+    row = review(
+        tmp_path,
+        {
+            "n.hpp": "class N { int x; std::mutex m; void start(){create_wall_timer(d,[this](){write();});create_wall_timer(d,[this](){std::lock_guard<std::mutex> l(m); use(x);});} };",
+            "n.cpp": f"void N::write(){{{guard}this->x++;}}",
+        },
+    )
+    assert row["status"] == "pass", row
+    assert [item["rule"] for item in row["exceptions"]] == ["ROS-SHARED"] * expected
+
+
+@pytest.mark.parametrize(
+    "body,status",
+    [
+        ("while True: retry()", "fail"),
+        ("while not ready(): retry()", "fail"),
+        ("while not ready() and budget: retry()", "pass"),
+        ("event.wait(timeout=None)", "fail"),
+        ("event.wait(timeout=1)", "pass"),
+        ("while True: break", "pass"),
+    ],
+)
+def test_wait(tmp_path, body, status):
+    """识别无上限等待与循环，保留已显式限制的执行路径。
+
+    Args:
+        tmp_path: 临时目录。
+        body: 回调内容。
+        status: 预期结果。
+    """
+    row = review(tmp_path, {"n.py": f"def tick():\n {body}\nnode.create_timer(1,tick)"})
+    assert row["status"] == status, row
+
+
+@pytest.mark.parametrize(
+    "body,status",
+    [
+        ("while(true){retry();}", "fail"),
+        ("for(;;){}", "fail"),
+        ("while(!ready()){retry();}", "fail"),
+        ("while(!ready()){if(timeout())break;}", "pass"),
+        ("for(int i=0;i<10;i++){retry();}", "pass"),
+    ],
+)
+def test_cpp_retry(tmp_path, body, status):
+    """检查 C++ 有限和无限重试。
+
+    Args:
+        tmp_path: 临时目录。
+        body: 回调内容。
+        status: 预期结果。
+    """
+    row = review(
+        tmp_path, {"n.cpp": f"void start(){{create_wall_timer(d,[](){{{body}}});}}"}
+    )
+    assert row["status"] == status, row
+
+
+def test_partial_parse(tmp_path):
+    """多文件解析失败时保留已确认的问题并拒绝通过。
+
+    Args:
+        tmp_path: 临时目录。
+    """
+    row = review(
+        tmp_path,
+        {
+            "node.py": "node.create_timer(1, lambda: time.sleep(1))",
+            "bad.cpp": "void invalid( {",
+            "bad.py": "def invalid(",
+        },
+    )
+    assert row["status"] == "error"
+    assert row["unparsed_files"] == ["bad.cpp", "bad.py"]
+    assert row["findings"][0]["rule"] == "ROS-BLOCKING"

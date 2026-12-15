@@ -8,7 +8,7 @@ import sys
 import time
 
 
-def execute(argv, cwd, log, timeout=120, finding_codes=(1,)):
+def execute(argv, cwd, log, timeout=120, finding_codes=(1,), *, monitor=None):
     """执行可信配置中的 argv，不通过 shell 解释。
 
     命令可以产生自身副作用；调用方必须先获得执行配置命令的明确意图。
@@ -20,6 +20,7 @@ def execute(argv, cwd, log, timeout=120, finding_codes=(1,)):
         log: 标准输出及错误合并写入的文件路径。
         timeout: 最大等待秒数，必须为正。
         finding_codes: 表示检查发现问题的非零退出码，其余非零码视为执行错误。
+        monitor: 可选的主进程采样器，负责在超时内等待进程结束。
 
     Returns:
         包含状态、命令、退出码（如有）、耗时和日志位置的字典。
@@ -39,7 +40,11 @@ def execute(argv, cwd, log, timeout=120, finding_codes=(1,)):
                 start_new_session=True,
             )
             try:
-                code = proc.wait(timeout=timeout)
+                code = (
+                    proc.wait(timeout=timeout)
+                    if monitor is None
+                    else monitor.wait(proc, timeout)
+                )
                 result.update(
                     returncode=code,
                     status=(
@@ -48,13 +53,13 @@ def execute(argv, cwd, log, timeout=120, finding_codes=(1,)):
                         else "fail" if code in finding_codes else "error"
                     ),
                 )
-            except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+            except (Exception, KeyboardInterrupt) as exc:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 proc.wait()
-                if isinstance(exc, KeyboardInterrupt):
+                if not isinstance(exc, subprocess.TimeoutExpired):
                     raise
                 result.update(status="error", reason=f"超过 {timeout} 秒，已终止进程组")
     except OSError as exc:

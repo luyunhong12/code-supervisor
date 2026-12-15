@@ -27,7 +27,7 @@ from .checks import black_check, python_docs, ruff_check
 from .config import PROFILE_ORDER, profile_selected, discover, load
 from .cpp import cpp_docs
 from .process import execute, junit_result
-from .reporting import compare_reports, doctor, sarif
+from .reporting import compare_reports, doctor, sarif, risk_list
 
 TEMPLATE = """version = 1
 name = "my-project"
@@ -207,6 +207,7 @@ def write_report(output, report):
         output: 本次检查的独立输出目录，调用前应已创建。
         report: 包含检查结果、范围和运行元信息的报告映射。
     """
+    report["risks"] = risk_list(report)
     (output / "report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -228,6 +229,15 @@ def write_report(output, report):
             )
         for name in report["inventory"]["outside_source"]:
             lines.append("源码范围外 " + name)
+    if report["risks"]:
+        lines.append(
+            "风险处理顺序（P0 补齐证据，P1 优先排查，P2 常规修复，P3 人工复核）"
+        )
+        for risk in report["risks"]:
+            location = f"{risk['file']}:{risk['line']}" if risk.get("file") else ""
+            lines.append(
+                f"  {risk['priority']} {risk['check']} {location} [{risk['rule']}] {risk['message']}"
+            )
     for result in report["results"]:
         lines.append(f"{result['id']}：{LABELS[result['status']]}")
         if "seconds" in result:
@@ -238,6 +248,16 @@ def write_report(output, report):
             lines.append(
                 f"  跳过 {result['tests_skipped']}，失败 {result['tests_failed']}"
             )
+        if "sampled_seconds" in result:
+            lines.append(
+                f"  主进程采样 {result['samples']} 次，观测 {result['sampled_seconds']:.3f} 秒"
+            )
+            for metric, peak in result["peaks"].items():
+                lines.append(f"  {metric} 峰值 {peak:.3f}")
+            for metric, detail in result.get("growth", {}).items():
+                lines.append(f"  {metric} 最大持续增量 {detail['increase']:.3f}")
+        for scenario, delay in result.get("recovery_ms", {}).items():
+            lines.append(f"  {scenario} 最慢恢复 {delay} 毫秒")
         if result.get("coverage_details"):
             details = result["coverage_details"]
             lines.append(f"  行覆盖率 {result['coverage']:.2f}%")
@@ -259,6 +279,8 @@ def write_report(output, report):
             lines.append(
                 f"  {issue['file']}:{issue['line']} [{issue['rule']}] {issue['message']}"
             )
+            for call in issue.get("call_chain", []):
+                lines.append(f"    → {call['file']}:{call['line']} {call['target']}")
         if result.get("unparsed_files"):
             lines.append("  无法完整解析：" + ", ".join(result["unparsed_files"]))
     lines += [

@@ -321,3 +321,84 @@ def doctor(language="all", verify=False):
             rows.append(dict(tool=name, available=False))
     print(json.dumps(rows, ensure_ascii=False, indent=2))
     return 0 if all(row["available"] for row in rows) else 2
+
+
+def risk_list(report):
+    """按处理顺序汇总未完成检查、实际诊断和人工核对，不改变门禁。
+
+    Args:
+        report: 本轮检查报告。
+    """
+    urgent = {
+        "LOCK-CYCLE",
+        "RESOURCE-LIMIT",
+        "RESOURCE-GROWTH",
+        "RECOVERY-TIMEOUT",
+        "ROS-BLOCKING",
+    }
+    risks = []
+    for row in report["results"]:
+        name = row["id"]
+        status = row["status"]
+        if status in {"error", "not-run"} and row.get("selected", True):
+            risks.append(
+                dict(
+                    priority="P0",
+                    check=name,
+                    rule="INCOMPLETE",
+                    message=row.get("reason") or "请先恢复检查并重新获取证据",
+                )
+            )
+        if status == "fail" and not row.get("findings"):
+            risks.append(
+                dict(
+                    priority="P1",
+                    check=name,
+                    rule="FAILED",
+                    message=row.get("reason") or "检查失败，请查看原始日志",
+                )
+            )
+        for item in row.get("findings", []):
+            priority = (
+                "P1"
+                if item["rule"] in urgent or item.get("severity") == "error"
+                else "P2"
+            )
+            if item.get("exception"):
+                priority = "P3"
+            risks.append(
+                dict(
+                    priority=priority,
+                    check=name,
+                    rule=item["rule"],
+                    file=item["file"],
+                    line=item["line"],
+                    message=item["message"],
+                )
+            )
+    for item in report.get("completeness", {}).get("manual_review", []):
+        risks.append(
+            dict(
+                priority="P3",
+                check=item["check"],
+                rule=item.get("rule", "MANUAL"),
+                file=item.get("file", ""),
+                line=item.get("line", 1),
+                message=item["reason"],
+            )
+        )
+    return sorted(risks, key=risk_order)
+
+
+def risk_order(item):
+    """按处理优先级、检查器和源码位置稳定排序。
+
+    Args:
+        item: 一条风险记录，执行错误可能缺少源码位置。
+    """
+    return (
+        item["priority"],
+        item["check"],
+        item.get("file") or "",
+        item.get("line") or 0,
+    )

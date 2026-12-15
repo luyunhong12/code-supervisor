@@ -7,6 +7,10 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "python-cleanup": ("cleanup", "cleanup", "python", "full", False),
+    "python-lock-order": ("lock_order", "check", "python", "full", False),
+    "ros2-callbacks": ("ros_callbacks", "callbacks", None, "full", False),
+    "resource-monitor": ("resources", "monitor", None, "deep", True),
     "ros2-launch": ("ros_graph", "launch", "python", "full", False),
     "ros2-graph": ("ros_graph", "graph", None, "full", False),
     "ros2-parameters": ("ros", "ros_parameters", None, "full", False),
@@ -65,10 +69,22 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "python-cleanup": set(),
+    "python-lock-order": {"locks"},
+    "ros2-callbacks": {"guard_locks"},
+    "resource-monitor": {
+        "inputs",
+        "argv",
+        "limits",
+        "min_seconds",
+        "interval_ms",
+        "growth_limits",
+        "window_samples",
+    },
     "ros2-graph": {"require_peers"},
     "ros2-launch": set(),
-    "ros2-parameters": {"source", "config", "node", "function"},
-    "stability": {"inputs", "argv", "report", "limits", "rounds"},
+    "ros2-parameters": {"source", "config", "node", "function", "require_usage"},
+    "stability": {"inputs", "argv", "report", "limits", "rounds", "recovery_ms"},
     "ros2-packages": {"paths"},
     "js-complexity": {
         "max_params",
@@ -139,6 +155,37 @@ def validate_settings(settings):
     for name, options in settings.items():
         if not isinstance(options, dict) or set(options) - (COMMON | OPTIONS[name]):
             raise ValueError(f"{name} 含未知设置项")
+        if name == "python-lock-order" or "guard_locks" in options:
+            locks = options.get(
+                "locks" if name == "python-lock-order" else "guard_locks"
+            )
+            if (
+                not isinstance(locks, list)
+                or not locks
+                or any(
+                    not isinstance(lock, str)
+                    or not all(part.isidentifier() for part in lock.split("."))
+                    for lock in locks
+                )
+                or len(set(locks)) != len(locks)
+            ):
+                raise ValueError("locks 必须为非空且不重复的锁名称列表")
+        for field in ("growth_limits", "recovery_ms"):
+            if field in options:
+                bounds = options[field]
+                if (
+                    not isinstance(bounds, dict)
+                    or not bounds
+                    or any(
+                        not isinstance(key, str)
+                        or not key.strip()
+                        or type(value) not in {int, float}
+                        or not math.isfinite(value)
+                        or value < 0
+                        for key, value in bounds.items()
+                    )
+                ):
+                    raise ValueError(f"{field} 必须为非空的非负有限数值映射")
         if name == "stability" and (
             type(options.get("rounds", 3)) is not int
             or not 2 <= options.get("rounds", 3) <= 1000
@@ -168,6 +215,8 @@ def validate_settings(settings):
         ):
             raise ValueError("ros2-graph.require_peers 必须为布尔值")
         if name == "ros2-parameters":
+            if type(options.get("require_usage", False)) is not bool:
+                raise ValueError("ros2-parameters.require_usage 必须为布尔值")
             for key in ("source", "config", "node", "function"):
                 value = options.get(
                     key, "declare_parameter" if key == "function" else None
@@ -318,6 +367,46 @@ def validate_settings(settings):
             )
         ):
             raise ValueError("limits 必须为有限数值映射")
+        if name == "resource-monitor":
+            from .resources import METRICS
+
+            limits = options.get("limits", {})
+            interval = options.get("interval_ms", 500)
+            minimum = options.get("min_seconds")
+            if (
+                not limits
+                or set(limits) - METRICS
+                or any(value < 0 for value in limits.values())
+            ):
+                raise ValueError("resource-monitor.limits 需要非负的资源指标上限")
+            if type(interval) is not int or interval < 10:
+                raise ValueError("interval_ms 必须是至少 10 的整数")
+            if (
+                type(minimum) not in {int, float}
+                or not math.isfinite(minimum)
+                or not 0 < minimum < options.get("timeout", 300)
+                or 2 * interval >= 1000 * options.get("timeout", 300)
+            ):
+                raise ValueError(
+                    "min_seconds 必须为正数，超时需覆盖最短时长和两个采样周期"
+                )
+            growth = options.get("growth_limits", {})
+            window = options.get("window_samples", 5)
+            if (
+                set(growth) - (METRICS - {"cpu_percent"})
+                or ("window_samples" in options and not growth)
+                or type(window) is not int
+                or not 3 <= window <= 10000
+                or (
+                    growth
+                    and 3 * window * interval >= options.get("timeout", 300) * 1000
+                )
+            ):
+                raise ValueError(
+                    "增长检查需要内存、线程或描述符上限，窗口为 3 至 10000 次采样，超时需覆盖三个窗口"
+                )
+            if not options.get("inputs") or not options.get("argv"):
+                raise ValueError("resource-monitor 需要提供 inputs 和 argv")
 
 
 def advanced_checks(root, cfg, files, output, profile, enabled):

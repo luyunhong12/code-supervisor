@@ -140,29 +140,44 @@ def ros_packages(root, files, options, output):
     )
 
 
-def declarations(path, function):
+def declarations(path, function, uses):
     """读取 Python 和 C++ 语法树里的参数调用，动态参数交由人工确认。
 
     Args:
         path: 单个节点源码路径。
         function: 声明参数的函数名或包装函数名。
+        uses: 按参数名收集读取位置。
     """
     import ast
 
     text = path.read_text()
     if path.suffix == ".py":
-        for node in ast.walk(ast.parse(text)):
-            if (
-                not isinstance(node, ast.Call)
-                or getattr(node.func, "attr", getattr(node.func, "id", None))
-                != function
-            ):
+        from .ros_graph import argument, symbol
+
+        tree = ast.parse(text)
+        parents = {
+            child: node
+            for node in ast.walk(tree)
+            for child in ast.iter_child_nodes(node)
+        }
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
                 continue
-            args = [
-                arg.value if isinstance(arg, ast.Constant) else None
-                for arg in node.args[:2]
-            ]
-            yield node.lineno, (args + [None, None])[0], (args + [None, None])[1]
+            target = symbol(node.func)
+            if target not in {function, "get_parameter", "get_parameter_or"}:
+                continue
+            key = argument(node, 0, "name")
+            key = key.value if isinstance(key, ast.Constant) else None
+            parent = parents[node]
+            while isinstance(parent, ast.Attribute):
+                parent = parents[parent]
+            if isinstance(key, str) and not isinstance(parent, ast.Expr):
+                uses.setdefault(key, []).append(node.lineno)
+            if target == function:
+                default = argument(node, 1, "value")
+                yield node.lineno, key, (
+                    default.value if isinstance(default, ast.Constant) else None
+                )
         return
     from tree_sitter import Parser, Language
     import tree_sitter_cpp
@@ -175,9 +190,12 @@ def declarations(path, function):
         if call.type != "call_expression":
             continue
         target = call.child_by_field_name("function").text.decode()
-        if not re.search(
-            r"(?:^|\.|->|::)" + re.escape(function) + r"(?:<.*>)?$", target
-        ):
+        method = re.search(r"(?:^|\.|->|::)(\w+)(?:<.*>)?$", target)
+        if not method or method[1] not in {
+            function,
+            "get_parameter",
+            "get_parameter_or",
+        }:
             continue
         args = [
             arg.text.decode()
@@ -186,6 +204,13 @@ def declarations(path, function):
         ]
         name, default = (args + ["", ""])[:2]
         key = name[1:-1] if re.fullmatch(r'"[\w.]+"', name) else None
+        if key and (
+            call.parent.type != "expression_statement"
+            or (method[1] != function and len(args) >= 2)
+        ):
+            uses.setdefault(key, []).append(call.start_point.row + 1)
+        if method[1] != function:
+            continue
         if default in {"true", "false"}:
             value = default == "true"
         elif re.fullmatch(r'-?\d+(?:\.\d+)?|"[^"\\]*"', default):
@@ -234,9 +259,10 @@ def ros_parameters(root, files, options, output):
     ):
         raise CheckError("需要非空、扁平的 ros__parameters 映射")
     declared, issues, manual = {}, [], []
+    uses, overrides = {}, []
     dynamic = False
     for line, name, default in declarations(
-        inside(root, source), options.get("function", "declare_parameter")
+        inside(root, source), options.get("function", "declare_parameter"), uses
     ):
         if not isinstance(name, str) or not name:
             dynamic = True
@@ -256,6 +282,27 @@ def ros_parameters(root, files, options, output):
                 issues.append(
                     finding(source, line, "ROS-TYPE", f"{name} 配置与默认值类型不同")
                 )
+            elif params[name] != default:
+                overrides.append(name)
+    unused = sorted(declared.keys() - uses.keys())
+    for key in unused:
+        if options.get("require_usage", False):
+            issues.append(
+                finding(
+                    source,
+                    declared[key],
+                    "ROS-UNUSED",
+                    f"参数 {key} 未见使用声明返回值或读取结果，请核对实际读取路径",
+                )
+            )
+        else:
+            manual.append(
+                dict(
+                    file=source,
+                    line=declared[key],
+                    reason=f"参数 {key} 未见直接使用，需人工确认",
+                )
+            )
     if not declared:
         raise CheckError("未找到可静态核实的参数声明")
     unknown = sorted(params.keys() - declared.keys())
@@ -267,6 +314,9 @@ def ros_parameters(root, files, options, output):
         "parameters",
         dict(
             declarations=declared,
+            usage_lines=uses,
+            without_usage=unused,
+            overridden_defaults=sorted(overrides),
             unmatched=unknown,
             defaults_only=sorted(declared.keys() - params.keys()),
         ),
@@ -277,5 +327,5 @@ def ros_parameters(root, files, options, output):
         exceptions=manual,
         evidence=evidence,
         reason="存在动态参数名，无法核实全部配置" if dynamic else "",
-        scope="单个节点的扁平配置与字面量调用；允许使用未覆盖的声明默认值",
+        scope=f"单节点扁平配置，{len(declared)-len(unused)}/{len(declared)} 项声明有返回值使用或读取证据，{len(overrides)} 个同类型默认值被覆盖，不证明运行时生效",
     )

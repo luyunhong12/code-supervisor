@@ -1,0 +1,372 @@
+"""检查回调阻塞定位与资源采样的通过条件。"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from code_supervisor.adapters import advanced_checks, validate_settings
+
+
+@pytest.mark.parametrize(
+    "source,language,status,count",
+    [
+        ("def cb():\n time.sleep(1)\nnode.create_timer(1, cb)", "python", "fail", 1),
+        (
+            "node.create_subscription(T,'a',lambda x: worker.join(),10)",
+            "python",
+            "fail",
+            1,
+        ),
+        (
+            "async def cb():\n def nested(): time.sleep(1)\n await asyncio.sleep(1)\n os.path.join(a,b)\n ''.join(parts)\nnode.create_service(T,'a',callback=cb)",
+            "python",
+            "pass",
+            0,
+        ),
+        ("def cb(): pass\nnode.create_timer(1, external.cb)", "python", "error", 0),
+        ("time.sleep(1)", "python", "error", 0),
+        (
+            "void f(){n->create_wall_timer(d, [](){ std::this_thread::sleep_for(d); future.wait(); });}",
+            "cpp",
+            "fail",
+            2,
+        ),
+        (
+            "void f(){n->create_service<T>(s, [](){ /* wait(); */ auto g=[](){wait();}; });}",
+            "cpp",
+            "pass",
+            0,
+        ),
+        ("void f(){n->create_subscription<T>(s,10,cb);}", "cpp", "error", 0),
+    ],
+)
+def test_callbacks(tmp_path, source, language, status, count):
+    """只检查直接调用，未知注册点不得通过。
+
+    Args:
+        tmp_path: 独立目录。
+        source: 源代码。
+        language: 文件语言。
+        status: 预期结果。
+        count: 预期阻塞点个数。
+    """
+    name = "node.py" if language == "python" else "node.cpp"
+    (tmp_path / name).write_text(source)
+    row = advanced_checks(
+        tmp_path,
+        dict(checks=["ros2-callbacks"]),
+        {name: language},
+        tmp_path,
+        "full",
+        False,
+    )[0]
+    assert row["status"] == status, row
+    assert [item["rule"] for item in row.get("findings", [])] == [
+        "ROS-BLOCKING"
+    ] * count
+
+
+def measure(root, body, enabled=True, **options):
+    """通过真实适配器执行短时负载。
+
+    Args:
+        root: 测试工程。
+        body: 脚本内容。
+        enabled: 是否授权。
+        options: 覆盖默认配置。
+    """
+    (root / "measure.py").write_text(body)
+    name = "resource-monitor"
+    settings = {
+        name: dict(
+            inputs=["measure.py"],
+            argv=["{python}", "measure.py"],
+            limits={"threads": 10},
+            interval_ms=20,
+            min_seconds=0.05,
+            timeout=3,
+        )
+        | options
+    }
+    validate_settings(settings)
+    return advanced_checks(
+        root,
+        dict(checks=[name], settings=settings),
+        {"measure.py": "python"},
+        root,
+        "deep",
+        enabled,
+    )[0]
+
+
+@pytest.mark.parametrize("limit,status", [(1, "fail"), (10, "pass")])
+def test_peak(tmp_path, limit, status):
+    """逐条核对证据与线程峰值。
+
+    Args:
+        tmp_path: 独立目录。
+        limit: 允许的线程数。
+        status: 预期状态。
+    """
+    row = measure(
+        tmp_path,
+        "import threading,time\nt=threading.Thread(target=time.sleep,args=(0.35,))\nt.start()\nt.join()",
+        limits={"threads": limit},
+    )
+    assert row["status"] == status, row
+    samples = [
+        json.loads(line) for line in Path(row["evidence"]).read_text().splitlines()
+    ]
+    assert len(samples) == row["samples"] >= 2
+    assert row["peaks"]["threads"] >= 2
+    assert set(row["peaks"]) == {"threads", "rss_mib", "open_fds", "cpu_percent"}
+    for key, value in row["peaks"].items():
+        assert value == max(sample[key] for sample in samples)
+    assert [item["rule"] for item in row["findings"]] == (
+        ["RESOURCE-LIMIT"] if limit == 1 else []
+    )
+
+
+def test_sampling_guard(tmp_path):
+    """未授权时不创建副本，时长不足也不能通过。
+
+    Args:
+        tmp_path: 独立目录。
+    """
+    assert measure(tmp_path, "pass", enabled=False)["status"] == "not-run"
+    assert not (tmp_path / "resource-monitor").exists()
+    row = measure(tmp_path, "import time; time.sleep(0.15)", min_seconds=2)
+    assert row["status"] == "error" and "采样不足" in row["reason"]
+
+
+@pytest.mark.parametrize("body", ["raise SystemExit(1)", "import time; time.sleep(30)"])
+def test_process_error(tmp_path, body):
+    """超时或异常退出保留错误状态。
+
+    Args:
+        tmp_path: 独立目录。
+        body: 失败脚本。
+    """
+    row = measure(tmp_path, body, timeout=1)
+    assert row["status"] == "error"
+    assert row.get("returncode") == 1 or "已终止进程组" in row["reason"]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        dict(limits={}),
+        dict(limits={"threads": -1}),
+        dict(limits={"rss": 1}),
+        dict(limits={"open_fds": float("nan")}),
+        dict(interval_ms=1),
+        dict(min_seconds=3),
+        dict(inputs=[]),
+    ],
+)
+def test_invalid_limits(tmp_path, options):
+    """拒绝无效的测量配置。
+
+    Args:
+        tmp_path: 独立目录。
+        options: 无效参数。
+    """
+    with pytest.raises(ValueError):
+        measure(tmp_path, "pass", **options)
+
+
+@pytest.mark.parametrize(
+    "values,expected",
+    [
+        ([1, 1, 99, 1, 1, 1, 1, 1, 1], 0),
+        ([2, 2, 2, 3, 3, 3, 4, 4, 4, 8, 8, 8], 5),
+        ([1, 1, 1, 4, 4, 4, 3, 3, 3], 0),
+    ],
+)
+def test_growth_windows(tmp_path, values, expected):
+    """单点尖峰和回落不作持续增长，检查后续窗口。
+
+    Args:
+        tmp_path: 独立目录。
+        values: 各次采样。
+        expected: 最大持续增量。
+    """
+    from code_supervisor.resources import growth_summary
+
+    path = tmp_path / "series.jsonl"
+    path.write_text("".join(json.dumps(dict(threads=v)) + "\n" for v in values))
+    assert growth_summary(path, {"threads": 1}, 3)["threads"]["increase"] == expected
+
+
+def test_leaking_files(tmp_path):
+    """峰值正常但持续打开文件也应阻断。
+
+    Args:
+        tmp_path: 独立目录。
+    """
+    row = measure(
+        tmp_path,
+        "import time\nfiles=[]\nfor i in range(35):\n files.append(open(__file__))\n time.sleep(0.02)",
+        limits={"open_fds": 100},
+        growth_limits={"open_fds": 1},
+        window_samples=4,
+    )
+    assert row["status"] == "fail", row
+    assert [issue["rule"] for issue in row["findings"]] == ["RESOURCE-GROWTH"]
+    assert row["growth"]["open_fds"]["increase"] > 1
+
+
+def test_short_growth(tmp_path):
+    """总时长足够时也须有三个窗口。
+
+    Args:
+        tmp_path: 独立目录。
+    """
+    row = measure(
+        tmp_path,
+        "import time; time.sleep(0.2)",
+        growth_limits={"threads": 0},
+        window_samples=20,
+    )
+    assert row["status"] == "error" and "窗口" in row["reason"]
+
+
+@pytest.mark.parametrize(
+    "source,status",
+    [
+        ("with a,b: pass\nwith b,a: pass", "fail"),
+        ("with a:\n with b: pass\nwith a,b: pass", "pass"),
+        ("async def f():\n async with a,b: pass\n async with b,a: pass", "fail"),
+        ("with a:\n def f():\n  with b: pass\nwith b,a: pass", "pass"),
+        ("with a: pass", "error"),
+    ],
+)
+def test_locks(tmp_path, source, status):
+    """定位锁顺序环，隔离函数体并拒绝遗漏配置锁。
+
+    Args:
+        tmp_path: 独立目录。
+        source: 示例程序。
+        status: 预期状态。
+    """
+    (tmp_path / "locks.py").write_text(source)
+    name = "python-lock-order"
+    settings = {name: dict(locks=["a", "b"])}
+    validate_settings(settings)
+    row = advanced_checks(
+        tmp_path,
+        dict(checks=[name], settings=settings),
+        {"locks.py": "python"},
+        tmp_path,
+        "full",
+        False,
+    )[0]
+    assert row["status"] == status, row
+    if status == "fail":
+        assert [issue["rule"] for issue in row["findings"]] == ["LOCK-CYCLE"] * 2
+
+
+@pytest.mark.parametrize(
+    "events,status",
+    [
+        (dict(fault_ms=10, detected_ms=12, recovered_ms=30), "pass"),
+        (dict(fault_ms=10, detected_ms=12, recovered_ms=31), "fail"),
+        (dict(fault_ms=10, detected_ms=9, recovered_ms=11), "error"),
+        (dict(fault_ms=False, detected_ms=9, recovered_ms=11), "error"),
+        (None, "error"),
+    ],
+)
+def test_recovery(tmp_path, events, status):
+    """验证故障恢复顺序、时限及每轮证据。
+
+    Args:
+        tmp_path: 独立目录。
+        events: 模拟事件记录。
+        status: 预期状态。
+    """
+    data = dict(
+        checks=dict(ready=True), metrics=dict(delay=1), recovery=dict(reconnect=events)
+    )
+    (tmp_path / "report.py").write_text(
+        f"import pathlib,sys\npathlib.Path(sys.argv[1]).write_text({json.dumps(data)!r})"
+    )
+    name = "stability"
+    settings = {
+        name: dict(
+            inputs=["report.py"],
+            argv=["{python}", "report.py", "{report}"],
+            report="run.json",
+            limits={"delay": 2},
+            rounds=2,
+            recovery_ms={"reconnect": 20},
+        )
+    }
+    validate_settings(settings)
+    row = advanced_checks(
+        tmp_path,
+        dict(checks=[name], settings=settings),
+        {"report.py": "python"},
+        tmp_path,
+        "stability",
+        True,
+    )[0]
+    assert row["status"] == status, row
+    if status == "fail":
+        assert row["recovery_ms"] == {"reconnect": 21}
+        assert [issue["rule"] for issue in row["findings"]] == ["RECOVERY-TIMEOUT"] * 2
+
+
+@pytest.mark.parametrize(
+    "name,settings",
+    [
+        ("python-lock-order", dict(locks=["a", "a"])),
+        ("stability", dict(recovery_ms={"timeout": -1})),
+        (
+            "resource-monitor",
+            dict(
+                inputs=["a"],
+                argv=["a"],
+                min_seconds=1,
+                limits={"threads": 1},
+                growth_limits={"cpu_percent": 1},
+            ),
+        ),
+        (
+            "resource-monitor",
+            dict(
+                inputs=["a"],
+                argv=["a"],
+                min_seconds=1,
+                limits={"threads": 1},
+                window_samples=5,
+            ),
+        ),
+    ],
+)
+def test_risk_settings(name, settings):
+    """拒绝错误阈值与无效窗口。
+
+    Args:
+        name: 检查器。
+        settings: 错误配置。
+    """
+    with pytest.raises(ValueError):
+        validate_settings({name: settings})
+
+
+def test_runtime_gaps():
+    """仅测量峰值不能消除趋势和恢复检查缺口。"""
+    from code_supervisor.inventory import completeness
+
+    cfg = dict(checks=["resource-monitor"], commands=[])
+    report = dict(
+        inventory=dict(languages=["python"]),
+        results=[dict(id="resource-monitor", status="pass")],
+    )
+    gaps = completeness(cfg, report)["runtime_gaps"]
+    assert (
+        "主进程资源峰值" not in gaps
+        and "资源持续增长" in gaps
+        and "故障恢复时限" in gaps
+    )

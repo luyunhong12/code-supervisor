@@ -126,13 +126,45 @@ def completeness(cfg, report):
         for item in row.get("exceptions", []):
             if isinstance(item, dict) and "人工" in item.get("reason", ""):
                 manual.append(dict(item, check=name))
+    risks = {
+        "主进程资源峰值": ("resource-monitor", None),
+        "资源持续增长": ("resource-monitor", "growth_limits"),
+        "多轮稳定性": ("stability", None),
+        "故障恢复时限": ("stability", "recovery_ms"),
+    }
+    if "python" in languages:
+        risks["Python 锁顺序"] = ("python-lock-order", None)
+        risks["Python 异常与清理"] = ("python-cleanup", None)
+    if "cpp" in languages:
+        risks["C++ 线程竞争"] = ("cpp-thread", None)
+    gaps = {}
+    for label, (name, option) in risks.items():
+        state = states[name]
+        if state in {"pass", "fail"}:
+            if not option or cfg.get("settings", {}).get(name, {}).get(option):
+                continue
+            state = "not-configured"
+        gaps[label] = dict(check=name, option=option, status=state)
     counts = Counter(states.values())
+    completed = sum(states.get(name) in {"pass", "fail"} for name in configured)
+    selected = len(report.get("files", {}))
+    available = selected + len(report["inventory"].get("outside_source", []))
+    coverage = {
+        "configured_checks": dict(covered=completed, total=len(configured)),
+        "source_files": dict(covered=selected, total=available),
+    }
+    for item in coverage.values():
+        item["percent"] = (
+            round(100 * item["covered"] / item["total"], 2) if item["total"] else None
+        )
     return dict(
         configured=len(configured),
-        completed=counts["pass"] + counts["fail"],
+        completed=completed,
+        coverage=coverage,
         counts=dict(counts),
         states=dict(sorted(states.items())),
         manual_review=manual,
+        runtime_gaps=gaps,
     )
 
 
@@ -147,6 +179,18 @@ def summary_lines(report):
         f"工程语言 {' / '.join(inventory['languages'])}，包清单 {len(inventory['package_manifests'])}，输入指纹 {len(inventory['input_hashes'])}",
         f"已配置 {info['configured']}，完成 {info['completed']}，人工核对 {len(info['manual_review'])}，源码范围外 {len(inventory['outside_source'])}",
     ]
+    for key, label in (
+        ("configured_checks", "已配置检查完成率"),
+        ("source_files", "可识别源码纳入率（不含排除项）"),
+    ):
+        if key in info.get("coverage", {}):
+            metric = info["coverage"][key]
+            rate = (
+                f"{metric['percent']:.2f}%"
+                if metric["percent"] is not None
+                else "无可用分母"
+            )
+            lines.append(f"{label} {metric['covered']}/{metric['total']}  {rate}")
     for status, label in (
         ("pass", "通过"),
         ("fail", "发现问题"),
@@ -159,4 +203,9 @@ def summary_lines(report):
         names = [key for key, value in info["states"].items() if value == status]
         if names:
             lines.append(f"{label} {len(names)} 项  " + ", ".join(names))
+    for label, item in info.get("runtime_gaps", {}).items():
+        target = item["check"]
+        if item["option"]:
+            target += "." + item["option"]
+        lines.append(f"运行风险检查缺口 {label}  {target} ({item['status']})")
     return lines

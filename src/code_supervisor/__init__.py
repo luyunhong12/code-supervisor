@@ -2,4 +2,4 @@
 
 __version__ = "0.4.0"
 
-RULE_SET_VERSION = "2026.12.3"
+RULE_SET_VERSION = "2026.12.4"

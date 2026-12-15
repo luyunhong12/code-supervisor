@@ -304,3 +304,74 @@ def test_dynamic_parameter(tmp_path):
     )
     assert result["status"] == "error" and result["exceptions"]
     assert result["findings"][0]["rule"] == "ROS-TYPE"
+
+
+@pytest.mark.parametrize(
+    "filename,source,used",
+    [
+        (
+            "a.py",
+            "node.declare_parameter(name='port',value=1)\nx=node.get_parameter('port').value",
+            True,
+        ),
+        ("a.py", "node.declare_parameter('port',1)\nnode.get_parameter('port')", False),
+        ("a.py", "x=node.declare_parameter('port',1).value", True),
+        (
+            "a.cpp",
+            'void init(){declare_parameter<int>("port",1);get_parameter("port",port);}',
+            True,
+        ),
+        ("a.cpp", 'void init(){declare_parameter("port",1);}', False),
+        ("a.cpp", 'void init(){int x=declare_parameter("port",1);}', True),
+    ],
+)
+def test_parameter_reads(tmp_path, filename, source, used):
+    """验证参数覆盖记录和可选的使用要求。
+
+    Args:
+        tmp_path: 临时目录。
+        filename: 节点文件。
+        source: 节点源码。
+        used: 是否存在返回值使用证据。
+    """
+    from code_supervisor.adapters import advanced_checks, validate_settings
+
+    (tmp_path / filename).write_text(source)
+    (tmp_path / "config.yaml").write_text("node:\n  ros__parameters:\n    port: 2\n")
+    name = "ros2-parameters"
+    settings = {
+        name: dict(
+            source=filename, config="config.yaml", node="node", require_usage=True
+        )
+    }
+    validate_settings(settings)
+    row = advanced_checks(
+        tmp_path,
+        dict(checks=[name], settings=settings),
+        {filename: "cpp" if filename.endswith(".cpp") else "python"},
+        tmp_path,
+        "full",
+        False,
+    )[0]
+    assert row["status"] == ("pass" if used else "fail"), row
+    data = json.loads((tmp_path / name / "parameters.json").read_text())
+    assert data["overridden_defaults"] == ["port"]
+    assert data["without_usage"] == ([] if used else ["port"])
+    assert [item["rule"] for item in row["findings"]] == (
+        [] if used else ["ROS-UNUSED"]
+    )
+
+
+def test_coverage_denominators():
+    """合成状态与未执行项不能增加已完成计数，空源清单不报告百分百。"""
+    report = dict(
+        inventory=dict(languages=[], outside_source=[]),
+        results=[
+            dict(id="a", status="fail"),
+            dict(id="b", status="not-run"),
+            dict(id="snapshot", status="pass"),
+        ],
+    )
+    data = completeness(dict(checks=[], commands=[dict(id="a"), dict(id="b")]), report)
+    assert data["coverage"]["configured_checks"] == dict(covered=1, total=2, percent=50)
+    assert data["coverage"]["source_files"]["percent"] is None

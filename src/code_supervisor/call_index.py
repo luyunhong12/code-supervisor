@@ -1,0 +1,436 @@
+"""静态索引 Python 与 C++ 调用点，保留无法唯一确定的目标。"""
+
+import ast
+from collections import defaultdict
+from pathlib import PurePosixPath
+import re
+
+from .cpp import nodes
+from .cpp_flow import (
+    cpp_scope,
+    cpp_name,
+    owner_name,
+    member_types,
+    member_call,
+    field_access,
+    guarded_children,
+    local_names,
+    perpetual,
+)
+from .ros_graph import argument, symbol
+
+PYTHON = {"create_timer": 1, "create_subscription": 2, "create_service": 2}
+CPP = {"create_wall_timer": 1, "create_subscription": 2, "create_service": 1}
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+SCOPES = (*FUNCTIONS, ast.ClassDef, ast.Lambda, ast.Module)
+
+
+def enclosing(node, parents, kinds):
+    """定位最近的词法作用域。
+
+    Args:
+        node: 表达式或声明。
+        parents: 子节点到父节点的索引。
+        kinds: 要查找的作用域类型。
+    """
+    node = parents.get(node)
+    while node and not isinstance(node, kinds):
+        node = parents.get(node)
+    return node
+
+
+class PythonIndex:
+    """按词法作用域、类和显式导入建立项目函数索引。"""
+
+    def __init__(self, root, paths):
+        """解析选定文件，避免执行导入。
+
+        Args:
+            root: 工程根目录。
+            paths: 范围内 Python 文件。
+        """
+        self.parents = {}
+        self.functions = defaultdict(list)
+        self.imports = defaultdict(list)
+        self.modules = defaultdict(list)
+        self.trees = {}
+        self.assigned = set()
+        self.registrations = []
+        self.unparsed = []
+        for path in paths:
+            try:
+                tree = ast.parse((root / path).read_bytes(), filename=path)
+            except (SyntaxError, UnicodeError):
+                self.unparsed.append(path)
+                continue
+            self.trees[path] = tree
+            parts = PurePosixPath(path).with_suffix("").parts
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            for start in range(len(parts)):
+                self.modules[".".join(parts[start:])].append(path)
+            self.parents.update(
+                (child, node)
+                for node in ast.walk(tree)
+                for child in ast.iter_child_nodes(node)
+            )
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                    self.assigned.add((enclosing(node, self.parents, SCOPES), node.id))
+                elif isinstance(node, FUNCTIONS):
+                    self.functions[
+                        enclosing(node, self.parents, SCOPES), node.name
+                    ].append((path, node))
+                elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                    scope = enclosing(node, self.parents, SCOPES)
+                    for alias in node.names:
+                        if isinstance(node, ast.Import):
+                            key = alias.asname or alias.name.split(".")[0]
+                            value = alias.name if alias.asname else key
+                        else:
+                            prefix = []
+                            if node.level:
+                                prefix = list(PurePosixPath(path).parts[: -node.level])
+                            value = ".".join(
+                                filter(None, [*prefix, node.module, alias.name])
+                            )
+                            key = alias.asname or alias.name
+                        self.imports[scope, key].append(value)
+                elif isinstance(node, ast.Call) and symbol(node.func) in PYTHON:
+                    self.registrations.append((path, node))
+
+    def resolve(self, path, expr):
+        """返回展开别名后的调用名和唯一可达定义。
+
+        Args:
+            path: 当前文件。
+            expr: 被调用对象。
+        """
+        if isinstance(expr, ast.Lambda):
+            return "lambda", (path, expr)
+        if not isinstance(expr, (ast.Name, ast.Attribute)):
+            return "<动态调用>", None
+        target = ast.unparse(expr)
+        head, _, tail = target.partition(".")
+        if head in {"self", "cls"}:
+            owner = enclosing(expr, self.parents, ast.ClassDef)
+            matches = self.functions.get((owner, tail), [])
+            return target, matches[0] if len(matches) == 1 else None
+        scope = enclosing(expr, self.parents, SCOPES)
+        while scope:
+            if not isinstance(scope, ast.ClassDef):
+                if (scope, head) in self.assigned:
+                    return "<重新绑定>." + target, None
+                if isinstance(scope, (*FUNCTIONS, ast.Lambda)) and any(
+                    arg.arg == head
+                    for arg in (
+                        *scope.args.args,
+                        *scope.args.posonlyargs,
+                        *scope.args.kwonlyargs,
+                    )
+                ):
+                    break
+                matches = self.functions.get((scope, head), [])
+                aliases = self.imports.get((scope, head), [])
+                if matches or aliases:
+                    if len(matches) + len(aliases) != 1:
+                        break
+                    if matches:
+                        return target, matches[0] if not tail else None
+                    target = aliases[0] + ("." + tail if tail else "")
+                    module, _, name = target.rpartition(".")
+                    paths = self.modules.get(module, [])
+                    if len(paths) == 1:
+                        matches = self.functions.get((self.trees[paths[0]], name), [])
+                        if len(matches) == 1:
+                            return target, matches[0]
+                    break
+            scope = enclosing(scope, self.parents, SCOPES)
+        return target, None
+
+    def callbacks(self):
+        """枚举回调注册与入口。"""
+        for path, node in self.registrations:
+            kind = symbol(node.func)
+            expr = argument(node, PYTHON[kind], "callback")
+            yield path, node.lineno, kind, self.resolve(path, expr)[1]
+
+    def writes(self, node):
+        """辨别字段赋值、下标写入和常见容器修改。
+
+        Args:
+            node: 当前实例属性节点。
+        """
+        parent = self.parents.get(node)
+        while isinstance(parent, ast.Subscript) and parent.value is node:
+            node = parent
+            parent = self.parents.get(node)
+        if isinstance(node.ctx, (ast.Store, ast.Del)):
+            return True
+        if isinstance(parent, ast.Attribute) and parent.attr in {
+            "add",
+            "append",
+            "extend",
+            "clear",
+            "pop",
+            "remove",
+            "update",
+            "insert",
+            "discard",
+            "setdefault",
+            "sort",
+            "reverse",
+        }:
+            call = self.parents.get(parent)
+            return isinstance(call, ast.Call) and call.func is parent
+        return False
+
+    def scan(self, path, body, accesses):
+        """枚举直接调用和当前实例字段访问，跳过未调用的嵌套定义。
+
+        Args:
+            path: 源文件。
+            body: 回调或被调用函数。
+            accesses: 本次收集的字段访问。
+        """
+        stack = [
+            (item, ())
+            for item in ([body.body] if isinstance(body, ast.Lambda) else body.body)
+        ]
+        while stack:
+            node, guards = stack.pop()
+            if isinstance(node, SCOPES):
+                continue
+            if isinstance(node, (ast.With, ast.AsyncWith)):
+                for item in node.items:
+                    stack.append((item.context_expr, guards))
+                guards = guards + tuple(
+                    ast.unparse(item.context_expr) for item in node.items
+                )
+                stack.extend((child, guards) for child in node.body)
+                continue
+            if (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "self"
+            ):
+                owner = enclosing(node, self.parents, ast.ClassDef)
+                if owner:
+                    accesses.append(
+                        (
+                            path,
+                            owner.lineno,
+                            node.attr,
+                            node.lineno,
+                            self.writes(node),
+                            guards,
+                        )
+                    )
+            if isinstance(node, ast.While) and not any(
+                isinstance(item, (ast.Break, ast.Return, ast.Raise))
+                for item in ast.walk(node)
+            ):
+                if isinstance(node.test, ast.Constant) and node.test.value is True:
+                    yield node.lineno, "无显式退出的循环", None, True, guards
+                if (
+                    isinstance(node.test, ast.UnaryOp)
+                    and isinstance(node.test.op, ast.Not)
+                    and isinstance(node.test.operand, ast.Call)
+                    and not node.test.operand.args
+                    and not node.test.operand.keywords
+                ):
+                    yield node.lineno, "未见次数或时间上限的重试", None, True, guards
+            if isinstance(node, ast.Call):
+                target, callee = self.resolve(path, node.func)
+                if (
+                    callee
+                    and isinstance(callee[1], ast.AsyncFunctionDef)
+                    and not isinstance(self.parents.get(node), ast.Await)
+                ):
+                    yield node.lineno, target, None, False, guards
+                    continue
+                blocked = target in {
+                    "time.sleep",
+                    "subprocess.run",
+                    "subprocess.call",
+                    "input",
+                    "os.system",
+                } or target.split(".")[-1] in {
+                    "join",
+                    "wait_for_service",
+                    "spin_until_future_complete",
+                }
+                if (
+                    target.endswith(".wait")
+                    and (
+                        not node.args
+                        and not node.keywords
+                        or (
+                            len(node.args) == 1
+                            and isinstance(node.args[0], ast.Constant)
+                            and node.args[0].value is None
+                        )
+                        or any(
+                            key.arg == "timeout"
+                            and isinstance(key.value, ast.Constant)
+                            and key.value.value is None
+                            for key in node.keywords
+                        )
+                    )
+                    and not isinstance(self.parents.get(node), ast.Await)
+                ):
+                    blocked = True
+                if target in {"os.path.join", "str.join", "bytes.join"} or (
+                    isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Constant)
+                ):
+                    blocked = False
+                yield node.lineno, target, callee, blocked and not callee, guards
+            stack.extend((child, guards) for child in ast.iter_child_nodes(node))
+
+
+class CppIndex:
+    """按限定名称关联 C++ 普通函数、成员函数及内联回调。"""
+
+    def __init__(self, root, paths):
+        """建立所选源码的定义索引。
+
+        Args:
+            root: 工程根目录。
+            paths: C++ 源码路径。
+        """
+        self.functions = defaultdict(list)
+        self.registrations = []
+        self.unparsed = []
+        self.fields = defaultdict(list)
+        if not paths:
+            return
+        from tree_sitter import Language, Parser
+        import tree_sitter_cpp
+
+        parser = Parser(Language(tree_sitter_cpp.language()))
+        for path in paths:
+            tree = parser.parse((root / path).read_bytes())
+            if tree.root_node.has_error:
+                self.unparsed.append(path)
+                continue
+            for node in nodes(tree.root_node):
+                if node.type == "field_declaration":
+                    for key, value in member_types(node):
+                        self.fields[key].append(value)
+                if node.type == "function_definition":
+                    name = cpp_name(node)
+                    if name and node.child_by_field_name("body"):
+                        full = "::".join(filter(None, [cpp_scope(node), name]))
+                        self.functions[full].append(
+                            (path, node.child_by_field_name("body"))
+                        )
+                if node.type == "call_expression":
+                    target = node.child_by_field_name("function").text.decode()
+                    match = re.search(
+                        r"(?:^|::|->|\.)(create_\w+)(?:\s*<.*>)?$", target, re.S
+                    )
+                    if match and match[1] in CPP:
+                        self.registrations.append((path, node, match[1]))
+
+    def resolve(self, node, target):
+        """按由内到外的词法顺序查找唯一定义。
+
+        Args:
+            node: 调用所在位置。
+            target: 调用名称。
+        """
+        scope = owner_name(node)
+        if "." in target or "->" in target.removeprefix("this->"):
+            return member_call(scope, target, self.fields, self.functions)
+        name = target.removeprefix("this->")
+        if name.startswith("::"):
+            scope = ""
+            name = name[2:]
+        while True:
+            full = "::".join(filter(None, [scope, name]))
+            matches = self.functions.get(full, [])
+            if matches:
+                return matches[0] if len(matches) == 1 else None
+            if not scope or target.startswith("this->"):
+                return None
+            scope = scope.rpartition("::")[0]
+
+    def callbacks(self):
+        """返回内联或具名回调实现。"""
+        for path, node, kind in self.registrations:
+            args = [
+                arg
+                for arg in node.child_by_field_name("arguments").named_children
+                if arg.type != "comment"
+            ]
+            index = CPP[kind]
+            body = None
+            if len(args) > index:
+                arg = args[index]
+                if arg.type == "lambda_expression":
+                    body = (path, arg.child_by_field_name("body"))
+                else:
+                    if arg.type == "call_expression" and arg.child_by_field_name(
+                        "function"
+                    ).text in {b"std::bind", b"std::bind_front"}:
+                        bound = [
+                            item
+                            for item in arg.child_by_field_name(
+                                "arguments"
+                            ).named_children
+                            if item.type != "comment"
+                        ]
+                        if bound:
+                            arg = bound[0]
+                    if arg.type == "pointer_expression" and arg.text.startswith(b"&"):
+                        arg = arg.child_by_field_name("argument")
+                    if arg.type in {"identifier", "qualified_identifier"}:
+                        body = self.resolve(arg, arg.text.decode())
+            yield path, node.start_point.row + 1, kind, body
+
+    def scan(self, path, body, accesses):
+        """枚举 C++ 函数体直接调用，不执行嵌套 lambda。
+
+        Args:
+            path: 当前文件。
+            body: 待分析的语句块。
+            accesses: 直接成员读写和持锁证据。
+        """
+        owner = owner_name(body)
+        local = local_names(body)
+        stack = [(body, ())]
+        while stack:
+            node, guards = stack.pop()
+            if node.type == "compound_statement":
+                stack.extend(guarded_children(node, guards, owner, self.fields, local))
+                continue
+            if node.type in {"identifier", "field_identifier"}:
+                access = field_access(node, owner, self.fields, local)
+                if access:
+                    attr, write = access
+                    accesses.append(
+                        (path, owner, attr, node.start_point.row + 1, write, guards)
+                    )
+            loop = perpetual(node)
+            if loop:
+                yield node.start_point.row + 1, loop, None, True, guards
+            if node.type in {
+                "lambda_expression",
+                "function_definition",
+                "class_specifier",
+                "struct_specifier",
+            }:
+                continue
+            if node.type == "call_expression":
+                target = node.child_by_field_name("function").text.decode()
+                head = re.split(r"->|\.", target)[0]
+                callee = None if head in local else self.resolve(node, target)
+                blocked = re.search(
+                    r"(?:^|::|->|\.)(?:sleep|sleep_for|sleep_until|usleep|join|wait|wait_for|wait_until|wait_for_service|spin_until_future_complete)$",
+                    target,
+                )
+                yield node.start_point.row + 1, target, callee, bool(
+                    blocked
+                ) and not callee, guards
+            stack.extend((child, guards) for child in node.named_children)

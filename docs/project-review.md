@@ -11,10 +11,13 @@
 
 ## 读报告
 
+分项开发进度及未完成工作见[原始建议对照表](development-progress.md)。
+
 先看 report.html 或 report.txt 的范围摘要，再查 report.json。
 
 - `completeness.states` 列出各项状态。候选项根据识别到的语言和包清单推断。通用检查还需确认项目是否有对应输入。配置过的检查以本次结果为准。
-- `completed` 只统计得到通过或失败结论的检查。错误、工具缺失、未执行、未配置和不适用均单列。`manual_review` 保留需要人工确认的参数位置。
+- `completed` 只统计配置中得到通过或失败结论的检查。错误、工具缺失、未执行、未配置和不适用均单列。`manual_review` 保留需要人工确认的参数位置。
+- `completeness.coverage.configured_checks` 的分母是全部配置检查和自定义命令，包含其他模式的项目，分子是 completed。失败也算完成。`source_files` 的分母是入选及范围外的可识别源码数，不计显式排除、忽略目录和符号链接，分子是入选文件数。分母为零时 percent 为 null。两项都不代表测试行覆盖率或安全程度。
 - `files` 是源码选择器选中的文件。各检查器可能继续缩小范围。`inventory.outside_source` 列出扫描根之外的已识别源码，可能包含第三方代码或示例。
 - `inventory.excluded` 列出跳过的路径，包括符号链接和整个生成目录。工具不进入这些目录逐文件计数。`unclassified` 列出无法按已知类型分类的文件。
 - `inventory.input_hashes` 记录源码、常见配置、构建文件和接口的 SHA-256。显式 exclude 过滤的源码仍可参与快照。检查前后有增删或内容变化时，`changed_inputs` 给出路径，门禁返回 2。两次快照无法发现中途改动后原样恢复的情况。
@@ -46,11 +49,14 @@ source = "src/demo/src/node.cpp"
 config = "src/demo/config/node.yaml"
 node = "demo"
 function = "declare_parameter"
+require_usage = true
 ```
 
 包检查核对包名、无条件构建依赖环、ament_cmake 的 project 名、字面量接口登记和分段。宏和动态列表需要构建验证。packages.json 记录包版本、声明的许可证和依赖，不能据此判断许可证兼容性。
 
 参数检查一次绑定一个节点的扁平 YAML 和一个 Python 或 C++ 文件。可以指定参数包装函数名。重复 YAML 键、动态参数名或无法解析的源码会导致证据不完整。未覆盖的声明允许使用默认值，不能推断类型的调用会列入人工复核。此检查不推断 launch 参数覆盖或设备约束。
+
+parameters.json 的 usage_lines 记录声明返回值在表达式中被使用、get_parameter 或 get_parameter_or 读取结果被接收及 C++ 输出参数形式的行号。without_usage 列出未见直接使用的声明，默认提示人工核对。示例开启 require_usage，缺少证据时产生 ROS-UNUSED。overridden_defaults 只记录同类型默认值被覆盖的名称。静态证据不能证明值最终被业务逻辑采用，跨文件读取及动态名称需单独核实。
 
 ## 重复验收与发布
 
@@ -125,3 +131,102 @@ files = ["src/demo/launch/demo.launch.py"]
 - 名称重映射、命名空间、条件编译、动态分派、命令行覆盖、其他 QoS 策略及实际通信仍需运行验证。测试程序中的客户端可以帮助核对类型，不能证明部署时存在该客户端。
 
 `ros2-launch` 默认扫描文件名以 .launch.py 或 _launch.py 结尾的 Python 文件。它逐文件核对入口、重复参数声明、没有本地声明或默认值的引用，以及字面量默认值与 choices 的冲突。使用父级传参或条件分支时需结合实际启动链路复核。此检查不验证可执行文件和硬件是否可用。
+
+## ROS 2 回调与运行资源
+
+将需要的检查器加入工程原有的 checks。下例的路径、时长和资源上限仅供演示，需按目标机器和负载调整。
+
+```toml
+[settings.ros2-callbacks]
+files = ["src/demo/node.py", "src/demo/helpers.py", "src/demo/server.cpp"]
+guard_locks = ["self.state_lock"]
+
+[settings.resource-monitor]
+inputs = ["workload.py"]
+argv = ["{python}", "workload.py"]
+interval_ms = 100
+min_seconds = 30
+timeout = 60
+limits = { rss_mib = 256, threads = 8, open_fds = 64, cpu_percent = 150 }
+```
+
+这项检查从 full 起解析定时器、订阅和服务回调。将回调入口和相关实现都放入 files，或省略该项扫描选定范围内全部 Python 和 C++ 源码。没有注册点或已识别的回调入口无法定位时会报告错误。
+
+- Python 支持普通函数、显式导入和别名、同一类的 self 或 cls 方法以及 lambda。异步辅助函数只沿直接 await 追踪。C++ 支持内联 lambda、普通具名回调和简单的 std::bind 成员函数绑定，按命名空间和类限定名查找实现。
+- C++ 支持按类成员声明追踪单层对象、原始指针、std::unique_ptr 和 std::shared_ptr 调用。相同类字段由不同注册点读写时提示 ROS-SHARED，识别同块内先声明的单锁 std::lock_guard 和 std::scoped_lock。仍需核对对象身份、别名、可提前解锁的守卫和实际并发条件。
+- 检查器也关注无显式退出的常量循环、形如 while not ready() 的无参重试以及 Python 未给出时限的直接 wait。已有退出语句不能证明一定终止，条件函数和外部调用可能自带超时。
+- 发现 time.sleep、线程 join、C++ wait 等潜在阻塞时，ROS-BLOCKING 标在实际调用位置。报告列出注册点和逐步调用位置。每个入口按函数及持锁状态保留一条最短路径。请结合等待时限、回调分组和执行器线程数复核。
+- 同一 Python 类的不同注册点访问相同 self 字段且至少一方写入时，ROS-SHARED 提醒人工复核。写入包括直接赋值、下标更新和部分容器修改方法。可选的 guard_locks 声明实际使用的锁。两端在 with 或 async with 中持有共同声明锁时不提示该对访问。每个字段只展示首对可疑访问。调度和实例身份仍需人工确认，提示不改变退出码。
+- `ros2-callbacks/callbacks.json` 逐个保存注册点、已展开调用、阻塞路径和未展开调用。结果中的 calls 按注册点与持锁状态统计调用记录，同一位置可能重复计数。未展开项包括外部库和无法唯一关联的目标。语法树不完整时列出 unparsed_files，保留其余文件的分析证据并返回执行错误。动态分派、重载选择、宏、别名和运行期替换可能导致漏报或误报。分析不执行项目代码，不能证明实时性或线程安全。
+
+`resource-monitor` 默认在 deep 下通过 `--run-commands` 启动可信命令。请直接运行被测进程，避免用包装脚本启动子进程。检查器在 inputs 的副本中运行命令，副本不能隔离网络、设备或其他系统副作用。
+
+- Linux 需要可读的 procfs。每次采集主进程的常驻内存、线程数、打开的文件描述符数和区间 CPU 使用率。单核满载为 100%。逐次记录保存在 `resource-monitor/resources.jsonl`。
+- 至少配置一个非负上限。任一采样峰值超过对应上限会产生 RESOURCE-LIMIT。采样周期默认 500 毫秒，最小 10 毫秒。至少需要两次有效采样，最后一次采样时间需达到 min_seconds。命令异常退出、超时或采样不足会报告错误。
+- 结果仅覆盖本轮主进程，可能漏掉两次采样之间的尖峰。长期泄漏和实际硬件负载仍需专项验证。
+
+## 持续增长、故障恢复与锁顺序
+
+以下示例将 `resource-monitor`、`stability` 和 `python-lock-order` 加入原有 checks 后使用。请替换同名设置表，避免重复定义。执行 `supervisor check . --profile stability --run-commands` 前请核对脚本和数据来源。示例假定 soak.py 能持续运行超过 24 小时并自行正常退出，replay.py 在测试环境中模拟故障并写出本轮 JSON 报告。
+
+```toml
+[settings.resource-monitor]
+profile = "stability"
+inputs = ["soak.py"]
+argv = ["{python}", "soak.py"]
+interval_ms = 5000
+min_seconds = 86400
+timeout = 87000
+limits = { rss_mib = 512, threads = 12, open_fds = 128 }
+window_samples = 120
+growth_limits = { rss_mib = 16, threads = 2, open_fds = 5 }
+
+[settings.stability]
+inputs = ["replay.py"]
+argv = ["{python}", "replay.py", "{report}"]
+report = "result.json"
+rounds = 3
+limits = { queue_peak = 100 }
+recovery_ms = { disconnect = 5000, timeout = 2000 }
+
+[settings.python-lock-order]
+files = ["src/worker.py"]
+locks = ["self.queue_lock", "self.state_lock"]
+```
+
+- 每 120 个样本组成一个不重叠窗口，约 10 分钟。每增加一个完整窗口，取最近三个窗口各自的中位数。连续上升且第三个与第一个之差超过阈值时报告 RESOURCE-GROWTH。默认窗口为 5 个样本，不足三个完整窗口会报错。尾部零散样本只计入峰值。报告的 growth 保留最大持续增量、对应中位数和结束样本编号。缓慢增长、间歇增长或负载变化需要结合原始记录复核，不能据此认定泄漏。
+- 进程应预留至少一个采样周期及调度余量再退出。延长观测时需同步调整 min_seconds、timeout 和脚本运行时间，并为逐条采样日志预留磁盘空间。
+- 每轮 replay.py 都应写出 checks、metrics 和 recovery。例如下列时间来自该轮同一单调时钟，单位为毫秒。每个配置场景都必须满足故障发生、检测、恢复的先后顺序。恢复耗时从故障发生算起，报告显示各轮最慢值。缺失或无效时间会报错，超限产生 RECOVERY-TIMEOUT。项目脚本负责模拟故障并确认恢复后数据有效，工具仅核对所交证据。
+
+```json
+{
+  "checks": {"fresh_after_reconnect": true, "timeout_handled": true},
+  "metrics": {"queue_peak": 7},
+  "recovery": {
+    "disconnect": {"fault_ms": 100, "detected_ms": 180, "recovered_ms": 900},
+    "timeout": {"fault_ms": 1500, "detected_ms": 1700, "recovered_ms": 1800}
+  }
+}
+```
+
+`python-lock-order` 在 full 起检查 with 和 async with 中嵌套获取指定锁的顺序。只在所选文件内同名表达式代表同一把锁时合并分析。未定位的锁会报错，首个循环等待路径会产生 LOCK-CYCLE 并标出各处获取位置。显式 acquire、跨函数调用、可重入性和实际线程调度仍需人工确认。C++ 数据竞争需另行配置 cpp-thread 并运行对应测试。
+
+报告的 `completeness.runtime_gaps` 列出缺少有效结果的运行风险检查，包括已检查峰值但未设置增长阈值的情况。缺口提示本身不改变退出码，已执行且发现问题的结果仍列在失败项中。
+
+## 异常清理与风险处理顺序
+
+把 `python-cleanup` 加入 checks，从 full 起扫描所选 Python 文件。可在 `[settings.python-cleanup]` 下用 files 指定范围。
+
+- PY-CLEANUP 检查直接把 open、io.open 或 builtins.open 结果赋给单个变量的写法。优先使用 with。若先赋值，检查器识别紧邻的 with 接管、立即关闭、直接返回句柄或紧邻的 try 且 finally 首句关闭。先处理数据再顺序关闭时，处理中途的异常可能跳过关闭。其他所有权移交和复杂清理路径需人工复核。
+- PY-SILENT-EXCEPT 检查仅含 pass 或省略号的裸 except、Exception 和 BaseException 分支。请限定预期异常并明确处理失败。
+
+每次检查都在 report.json 的 risks 字段和文本、网页报告中列出建议顺序。优先级只用于分派复核工作，原检查的退出码和例外规则保持不变。
+
+| 顺序 | 建议处理 |
+| --- | --- |
+| P0 | 先处理执行错误或本轮要求执行却未执行的检查，恢复有效证据 |
+| P1 | 优先排查阻塞、循环持锁、资源超限与持续增长、恢复超时、显式错误级诊断和没有明细的失败 |
+| P2 | 修复其他诊断，例如异常清理问题 |
+| P3 | 复核共享访问、其他人工项目和已接受例外 |
+
+检查范围外的候选能力仍单独显示。风险列表为空不能证明未执行的能力通过。
