@@ -505,3 +505,106 @@ def risk_overview(report):
             f"另有 {len(risk['candidates'])} 项候选能力待确认适用性，未计为通过。"
         )
     return lines
+
+
+def repair_review(before, after, changes):
+    """汇总修复前后证据，保留未执行项、范围外文件和人工审查边界。
+
+    Args:
+        before: 修复前的项目报告。
+        after: 修复后的项目报告。
+        changes: 两次检查的可比性和诊断差异。
+    """
+    reasons = []
+    if not changes["snapshots_valid"] or changes["scope_changed"]:
+        reasons.append("快照、项目范围、规则或工具证据不可比")
+    if not before.get("profile") or before.get("profile") != after.get("profile"):
+        reasons.append("检查模式不同或未知")
+    for label, report in (("修复前", before), ("修复后", after)):
+        if report.get("exit_code") not in (0, 1) or not report["results"]:
+            reasons.append(label + "报告为空或执行不完整")
+        for row in report["results"]:
+            if row.get("selected", True) and row["status"] not in (
+                "pass",
+                "fail",
+                "not-applicable",
+            ):
+                reasons.append(label + "未完成 " + row["id"])
+    old = {r["id"] for r in before["results"] if r["status"] in ("pass", "fail")}
+    current = {
+        r["id"]
+        for r in after["results"]
+        if r.get("selected", True) and r["status"] in ("pass", "fail")
+    }
+    if not current or old - current:
+        reasons.append(
+            "没有有效复查结果或缺少原检查项 " + ", ".join(sorted(old - current))
+        )
+    if changes["unverified"]:
+        reasons.append("存在未验证的诊断变化")
+    risk = project_risk(dict(after, risks=risk_list(after)))
+    for report in (before, after):
+        if not isinstance(
+            report.get("inventory", {}).get("outside_source"), list
+        ) or not isinstance(report.get("completeness", {}).get("states"), dict):
+            reasons.append("缺少工程清单或检查完整性证据")
+            break
+    previous_risk = project_risk(dict(before, risks=risk_list(before)))
+    remaining = sum(len(row.get("findings", [])) for row in after["results"])
+    if reasons:
+        verdict = "证据不足"
+    elif (
+        remaining or risk["checks"]["failed"] or changes["added"] or after["exit_code"]
+    ):
+        verdict = "仍有问题"
+    elif risk["manual"] or risk["outside_source"] or risk["checks"]["deferred"]:
+        verdict = "待复核"
+    else:
+        verdict = "本次检查范围内通过"
+    return dict(
+        verdict=verdict,
+        reasons=reasons,
+        remaining=remaining,
+        risk=risk,
+        before_risk=previous_risk,
+        verified_resolved=0 if reasons else len(changes["resolved"]),
+        pending=len(changes["unverified"])
+        + (len(changes["resolved"]) if reasons else 0),
+    )
+
+
+def repair_text(before, after, changes):
+    """生成人工可读的修复验收记录。
+
+    Args:
+        before: 修复前报告。
+        after: 修复后报告。
+        changes: 含验收判断的比较结果。
+    """
+    review = changes["acceptance"]
+    lines = [
+        "项目修复验收",
+        f"项目 {after.get('root','未知')}",
+        f"模式 {before.get('profile')} → {after.get('profile')}",
+        f"结论 {review['verdict']}",
+        f"已验证消失 {review['verified_resolved']}，新增 {len(changes['added'])}，待验证 {review['pending']}，当前诊断 {review['remaining']}",
+        *review["reasons"],
+    ]
+    for level in ("P0", "P1", "P2", "P3"):
+        prior = review["before_risk"]["priorities"].get(level, 0)
+        latest = review["risk"]["priorities"].get(level, 0)
+        lines.append(f"{level} 风险条数 {prior} → {latest}")
+    for item in changes["statuses"]:
+        lines.append(f"检查变化 {item['id']}  {item['before']} → {item['after']}")
+    for key, label in (
+        ("added", "新增"),
+        ("resolved", "待验证" if review["reasons"] else "已验证消失"),
+        ("unverified", "待验证"),
+    ):
+        for item in changes[key]:
+            lines.append(
+                f"{label} {item['file']}:{item['line']} [{item['rule']}] {item['message']}"
+            )
+    lines.extend(risk_overview(dict(project_risk=review["risk"])))
+    lines.append("按诊断出现次数匹配，具体修复对象和未覆盖行为仍需人工核实。")
+    return "\n".join(lines) + "\n"

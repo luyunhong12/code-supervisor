@@ -191,3 +191,61 @@ def test_coverage_html(tmp_path):
         and 'class="miss"' in page
         and "0/1" in page
     )
+
+
+@pytest.mark.parametrize(
+    "scenario", ["clean", "missing", "profile", "failed", "outside", "manual"]
+)
+def test_acceptance(tmp_path, monkeypatch, capsys, scenario):
+    """修复判断受执行完整性限制，已有记录不可覆盖。
+
+    Args:
+        tmp_path: 临时报告目录。
+        monkeypatch: 命令行替换器。
+        capsys: 输出捕获器。
+        scenario: 模拟复查条件。
+    """
+    import json
+    import sys
+    from code_supervisor.cli import main
+
+    before, after = reports()
+    for report in (before, after):
+        report.update(
+            profile="full",
+            exit_code=0,
+            inventory={"outside_source": []},
+            completeness=dict(states={}),
+        )
+    before["exit_code"] = 1
+    expected = "本次检查范围内通过"
+    if scenario == "missing":
+        before["results"].append(dict(id="test", status="pass"))
+        expected = "证据不足"
+    if scenario == "profile":
+        after["profile"] = "quick"
+        expected = "证据不足"
+    if scenario == "failed":
+        after["results"][0]["status"] = "fail"
+        expected = "仍有问题"
+    if scenario == "outside":
+        after["inventory"]["outside_source"] = ["external/a.c"]
+        expected = "待复核"
+    if scenario == "manual":
+        after["completeness"]["manual_review"] = [dict(check="manual", reason="待确认")]
+        expected = "待复核"
+    old, new, dest = tmp_path / "old", tmp_path / "new", tmp_path / "review.txt"
+    old.write_text(json.dumps(before))
+    new.write_text(json.dumps(after))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["supervisor", "compare", str(old), str(new), "--acceptance-report", str(dest)],
+    )
+    assert main() == 0
+    review = json.loads(capsys.readouterr().out)["acceptance"]
+    assert review["before_risk"]["priorities"] == {"P2": 1}
+    assert review["verdict"] == expected
+    assert review["verified_resolved"] == int(expected != "证据不足")
+    assert expected in dest.read_text()
+    assert main() == 2

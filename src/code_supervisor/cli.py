@@ -34,6 +34,8 @@ from .reporting import (
     risk_list,
     project_risk,
     risk_overview,
+    repair_review,
+    repair_text,
 )
 
 TEMPLATE = """version = 1
@@ -519,6 +521,11 @@ def main():
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
     diff.add_argument(
+        "--acceptance-report",
+        type=Path,
+        help="将修复验收摘要写入新文件，不覆盖已有记录",
+    )
+    diff.add_argument(
         "--fail-on-new",
         action="store_true",
         help="新增问题返回 1；范围不可比或证据不完整返回 2",
@@ -592,6 +599,11 @@ def main():
             before = json.loads(args.before.read_text())
             after = json.loads(args.after.read_text())
             comparison = compare_reports(before, after)
+            comparison["acceptance"] = repair_review(before, after, comparison)
+            if args.acceptance_report:
+                summary = repair_text(before, after, comparison)
+                with args.acceptance_report.open("x", encoding="utf-8") as stream:
+                    stream.write(summary)
             print(json.dumps(comparison, ensure_ascii=False, indent=2))
             if args.fail_on_new:
                 if (

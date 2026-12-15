@@ -353,3 +353,15 @@ acceptance 和 stability 均可设置 `recovery_ms = { reconnect = 500 }` 及 `m
 2. 用 `inventory.scope_gaps` 核对遗漏目录、语言和示例文件，另查 `excluded` 和 `unclassified`。确认归属后修改项目的 `source` 并用 `--strict-scope` 复查。严格模式也会阻断已配置但未执行的检查。
 3. 按 `completeness.recommendations` 的依据核对候选能力。先确定项目适用性和依赖，再决定是否修改配置。未配置的候选项不会自动执行。
 4. 资源监控可设 `drift_limits` 比较首尾窗口，单位沿用峰值指标。主进程需要持续多线程负载时，同时指定 `min_threads`、`min_thread_seconds` 和 `max_sample_gap_ms`。采样不能代替线程竞争检测。
+
+## 验收修复前后的风险变化
+
+保留同一工程目录、同一配置和检查模式的两次独立报告。执行以下命令，将路径换成两次实际报告位置。
+
+```bash
+.venv/bin/supervisor compare before/report.json after/report.json --acceptance-report acceptance.txt
+```
+
+输出 JSON 的 `acceptance` 字段和新建的文本记录分别保留验收结论、P0 至 P3 数量变化、诊断差异与人工复核范围。已有文本不会被覆盖。检查缺失、模式不同或快照不可比时，验收将消失的诊断归入待验证。普通比较成功退出只说明报告已生成，验收结论见 `acceptance.verdict`。`--fail-on-new` 仍按增量门禁处理。
+
+使用 colcon 时，CTest 子进程加载本轮生成的 `install/local_setup.bash`。对于 `cpp-thread` 和 `cpp-sanitizers`，可在 `files` 显式列出要求独立插桩的实现文件，核对 `instrumented.json` 中每个文件的编译变体数量。头文件通常没有独立编译条目。编译证据和运行结果需要分别核实。
