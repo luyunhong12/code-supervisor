@@ -206,3 +206,99 @@ def test_prepare_keeps_documentation_mapping(tmp_path, monkeypatch, missing):
     assert json.loads((work / "supervisor-copy.json").read_text())["origin"] == str(
         root
     )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "none",
+        "old",
+        "profile",
+        "changed",
+        "config",
+        "inputs",
+        "hashes",
+        "omitted",
+        "duplicate",
+        "not-run",
+        "missing",
+        "failed",
+        "boolean",
+        "outside",
+        "multiple",
+        "missing-report",
+    ],
+)
+def test_example_summary(tmp_path, monkeypatch, fault):
+    """对照本轮独立副本与原项目，拒绝不完整或过时的通过报告。
+
+    Args:
+        tmp_path: 最小测试工程。
+        monkeypatch: 固定本次测试工程列表。
+        fault: 注入的报告偏差。
+    """
+    import hashlib
+    from code_supervisor.inventory import project_inventory
+
+    functions = script("verify_example_reports.py")
+    summary = functions["summarize"]
+    monkeypatch.setitem(summary.__globals__, "DEMOS", ("python-demo",))
+    source = tmp_path / "python-demo"
+    source.mkdir()
+    work = tmp_path / "work"
+    out = tmp_path / "output"
+    folder = out / source.name / "run"
+    folder.mkdir(parents=True)
+    config = source / "supervisor.toml"
+    config.write_text(
+        'version=1\nname="test"\nsource=["a.py"]\nchecks=["python-docs"]\n'
+    )
+    (source / "a.py").write_text('"""示例。"""')
+    if fault == "outside":
+        (source / "b.py").write_text("pass")
+    files = {"a.py": "python"}
+    inventory = project_inventory(source, dict(exclude=[]), files, out)
+    report = dict(
+        root=str(work / source.name),
+        profile="deep",
+        source_unchanged=True,
+        exit_code=0,
+        config_sha256=hashlib.sha256(config.read_bytes()).hexdigest(),
+        files=files,
+        hashes={"a.py": inventory["input_hashes"]["a.py"]},
+        inventory=inventory,
+        results=[dict(id="python-docs", status="pass")],
+    )
+    if fault == "old":
+        report["root"] = "old"
+    elif fault == "profile":
+        report["profile"] = "quick"
+    elif fault == "changed":
+        report["source_unchanged"] = False
+    elif fault == "config":
+        report["config_sha256"] = "old"
+    elif fault == "inputs":
+        inventory["input_hashes"].clear()
+    elif fault == "hashes":
+        report["hashes"] = {}
+    elif fault == "omitted":
+        report["files"] = {}
+    elif fault == "duplicate":
+        report["results"] *= 2
+    elif fault == "not-run":
+        report["results"][0]["status"] = "not-run"
+    elif fault == "missing":
+        report["results"] = []
+    elif fault == "failed":
+        report["exit_code"] = 1
+    elif fault == "boolean":
+        report["exit_code"] = False
+    elif fault == "multiple":
+        (folder.parent / "extra").mkdir()
+        (folder.parent / "extra/report.json").write_text("{}")
+    if fault != "missing-report":
+        (folder / "report.json").write_text(json.dumps(report))
+    assert summary(tmp_path, work, out) == (0 if fault == "none" else 2)
+    data = json.loads((out / "summary.json").read_text())
+    assert data["passed_checks"] == data["selected_files"] == int(fault == "none")
+    assert bool(data["errors"]) == (fault != "none")

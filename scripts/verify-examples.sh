@@ -36,4 +36,5 @@ for demo in python-demo cpp-demo contracts-demo frontend-demo; do
         check_example "$demo" "$demo-static" --profile full --strict-scope --config "$root/examples/frontend-static.toml"
     fi
 done
+.venv/bin/python scripts/verify_example_reports.py "$root/examples" "$work" "$out" || status=2
 exit "$status"
