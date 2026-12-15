@@ -65,7 +65,7 @@ def draft(root):
     if "YAML" in features:
         suggestions.add("config-contracts")
     if "第三方源码" in features:
-        suggestions.add("dependencies")
+        suggestions.update(["dependencies", "third-party"])
     if manifests:
         checks.append("ros2-packages")
         suggestions.update(

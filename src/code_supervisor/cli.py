@@ -476,6 +476,8 @@ def main():
         default="javascript",
     )
     setup.add_argument("--install", action="store_true")
+    vendor = sub.add_parser("vendor-hash", help="只读计算第三方源码树的 SHA-256 摘要")
+    vendor.add_argument("folder", type=Path)
     diff = sub.add_parser("compare", help="比较两份历史报告，不隐藏已有问题")
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
@@ -520,6 +522,11 @@ def main():
     )
     args = parser.parse_args()
     try:
+        if args.action == "vendor-hash":
+            from .vendor_audit import digest
+
+            print(json.dumps(digest(args.folder)))
+            return 0
         if args.action == "setup":
             return setup_frontend(args.project.resolve(), args.language, args.install)
         if args.action == "doctor":

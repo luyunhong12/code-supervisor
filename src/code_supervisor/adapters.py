@@ -7,6 +7,7 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "third-party": ("vendor_audit", "audit", None, "full", False),
     "config-contracts": ("config_contracts", "contracts", None, "full", False),
     "ros2-lifecycle": ("lifecycle", "lifecycle", None, "full", False),
     "python-cleanup": ("cleanup", "cleanup", "python", "full", False),
@@ -71,6 +72,7 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "third-party": {"directory", "packages"},
     "config-contracts": {"config", "rules"},
     "ros2-lifecycle": set(),
     "python-cleanup": set(),
@@ -197,6 +199,10 @@ def validate_settings(settings):
                     )
                 ):
                     raise ValueError(f"{field} 必须为非空的非负有限数值映射")
+        if name == "third-party":
+            from .vendor_audit import validate as validate_vendor
+
+            validate_vendor(options)
         if name == "config-contracts":
             from .config_contracts import validate
 
