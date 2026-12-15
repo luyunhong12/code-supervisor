@@ -302,3 +302,76 @@ def test_example_summary(tmp_path, monkeypatch, fault):
     data = json.loads((out / "summary.json").read_text())
     assert data["passed_checks"] == data["selected_files"] == int(fault == "none")
     assert bool(data["errors"]) == (fault != "none")
+
+
+@pytest.mark.parametrize("threads,expected", [(2, True), (1, False)])
+def test_ros_callback_overlap(monkeypatch, threads, expected):
+    """两个独立订阅必须真实重叠，串行排队不能冒充并发。
+
+    Args:
+        monkeypatch: 仅替换 ROS 订阅注册接口。
+        threads: 线程池大小。
+        expected: 是否应通过重叠判定。
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    probe = script("ros_loopback/ros_loopback_probe.py")
+    monkeypatch.setitem(
+        sys.modules,
+        "rclpy.callback_groups",
+        SimpleNamespace(MutuallyExclusiveCallbackGroup=object),
+    )
+    callbacks = {}
+    futures = []
+
+    def subscribe(message, topic, callback, depth, callback_group):
+        """保留独立回调组及其接收函数。
+
+        Args:
+            message: 消息构造器。
+            topic: 本轮话题。
+            callback: 订阅回调。
+            depth: 队列深度。
+            callback_group: 所属互斥组。
+        """
+        assert topic.startswith("/supervisor_probe_") and depth == 1
+        assert message is SimpleNamespace
+        callbacks[callback_group] = callback
+
+    def publish(sample):
+        """向每个回调分发同一条消息。
+
+        Args:
+            sample: 本轮消息。
+        """
+        futures.extend(pool.submit(callback, sample) for callback in callbacks.values())
+
+    def publisher(*args):
+        """按注册数量报告已匹配订阅。
+
+        Args:
+            args: 发布接口参数。
+        """
+        return SimpleNamespace(
+            get_subscription_count=callbacks.__len__, publish=publish
+        )
+
+    def spin(timeout_sec):
+        """在有界时间内等候工作线程。
+
+        Args:
+            timeout_sec: 每轮最长等候秒数。
+        """
+        from concurrent.futures import wait
+
+        wait(futures, timeout=timeout_sec)
+
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        row = probe["exchange"](
+            SimpleNamespace(create_publisher=publisher),
+            SimpleNamespace(create_subscription=subscribe),
+            SimpleNamespace(spin_once=spin),
+            SimpleNamespace,
+        )
+    assert row["checks"] == dict(discovered=True, overlap=expected)
+    assert row["metrics"]["callback_threads"] == (2 if expected else 0)

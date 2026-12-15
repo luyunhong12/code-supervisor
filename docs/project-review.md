@@ -320,3 +320,14 @@ cpp-coverage 完成后在本轮 cpp-coverage/coverage.html 中列出各文件的
 安装全套开发依赖后执行 `bash scripts/verify-examples.sh`。脚本复制四个示例到临时目录，复用本仓库安装的工具和前端依赖，分别运行 deep。Python 与 C++ 示例同时启用严格范围检查。契约与前端示例另用 `examples/frontend-static.toml` 对整个示例目录执行文档、复杂度和严格范围检查，包含测试及可识别的脚本配置。应用覆盖率和变异测试仍以业务源码为目标。results.tsv 中以 -static 结尾的两行对应补充检查。任一示例返回非零时脚本失败，其余示例仍会运行。各项目日志、独立报告和 results.tsv 保存在 .generated/examples 下的本次目录。前端依赖审计需要网络。脚本在移除隔离副本前生成 summary.json，核对每份报告的工作目录、模式、配置与输入指纹、检查结果和合并后的文件清单。汇总失败时返回 2，errors 按示例列出原因。文件纳入统计仅表示至少进入一次扫描。
 
 安装 release 依赖后执行 `bash scripts/verify-release.sh`。可通过环境变量 PYTHON 指定外层解释器，需要支持 --python 参数的 pip。脚本构建源码包和 wheel，使用 Twine 严格检查，从源码包重建 wheel，在工程外新建不继承系统包的环境并安装。检查轮内模块、初始化、目录摘要和 Python、前端、TOML 规则。产物及 SHA256SUMS 默认保存在 .generated/release。脚本不执行外部发布。
+
+## 本机 ROS 2 并发验收
+
+在安装 ROS 2 Jazzy、rclpy、std_msgs 的 Linux 主机上，从仓库根目录执行以下命令。示例使用系统 Python 运行探针，使用仓库虚拟环境运行检查器。
+
+```bash
+source /opt/ros/jazzy/setup.bash
+.venv/bin/supervisor check scripts/ros_loopback --profile full --strict-scope --run-commands
+```
+
+临时发布节点向随机话题发送本轮唯一标识，接收节点的两个互斥回调组通过双线程执行器运行。只有两个回调收到正确消息、同时抵达屏障并记录两个不同线程时才通过。节点发现限制在本机。通过结果仅证明本次调度发生重叠，无法排除业务代码的数据竞争。探针不会连接 PLC。
