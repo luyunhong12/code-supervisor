@@ -162,7 +162,7 @@ def python_endpoints(path):
         if (
             isinstance(item, ast.ImportFrom)
             and item.module
-            and re.fullmatch(r"\w+\.(msg|srv)", item.module)
+            and re.fullmatch(r"\w+\.(msg|srv|action)", item.module)
         ):
             for alias in item.names:
                 aliases[alias.asname or alias.name].add(
@@ -170,6 +170,18 @@ def python_endpoints(path):
                 )
     for call in ast.walk(tree):
         if not isinstance(call, ast.Call):
+            continue
+        action = {"ActionClient": "action_client", "ActionServer": "action_server"}.get(
+            symbol(call.func)
+        )
+        if action:
+            token = argument(call, 1, "action_type")
+            endpoint = argument(call, 2, "action_name")
+            raw = ast.unparse(token) if token else ""
+            candidates = aliases.get(raw, {raw.replace(".", "/")})
+            yield call.lineno, action, literal(endpoint), (
+                next(iter(candidates)) if len(candidates) == 1 else None
+            ), None
             continue
         role = ROLES.get(symbol(call.func))
         if not role:
@@ -245,14 +257,26 @@ def cpp_endpoints(path, aliases):
         match = re.search(
             r"(?:^|\.|->|::)(create_\w+)\s*(?:<\s*([\w:]+)\s*(?:,.*)?>)?$", target, re.S
         )
-        if not match or match[1] not in ROLES:
+        if not match:
             continue
-        role = ROLES[match[1]]
+        action = target.lstrip(":").startswith("rclcpp_action::") and match[1] in {
+            "create_client",
+            "create_server",
+        }
+        role = (
+            "action_" + match[1].removeprefix("create_")
+            if action
+            else ROLES.get(match[1])
+        )
+        if not role:
+            continue
         args = [
             item.text.decode()
             for item in node.child_by_field_name("arguments").named_children
             if item.type != "comment"
         ]
+        if action:
+            args = args[1:]
         name = args[0][1:-1] if args and re.fullmatch(r'"[^"\\]+"', args[0]) else None
         qos = (
             cpp_qos("".join(args[1].split()))
@@ -359,7 +383,11 @@ def graph(root, files, options, output):
                 next(iter(aliases[kind])) if len(aliases[kind]) == 1 else None
             )
         topic = item["role"] in {"publisher", "subscription"}
-        if not item["name"] or not kind or not re.fullmatch(r"\w+/(msg|srv)/\w+", kind):
+        if (
+            not item["name"]
+            or not kind
+            or not re.fullmatch(r"\w+/(msg|srv|action)/\w+", kind)
+        ):
             manual.append(
                 dict(
                     file=path,
@@ -368,7 +396,12 @@ def graph(root, files, options, output):
                 )
             )
             continue
-        if topic != ("/msg/" in kind):
+        family = (
+            "msg"
+            if topic
+            else "action" if item["role"].startswith("action_") else "srv"
+        )
+        if kind.split("/")[1] != family:
             issues.append(
                 finding(path, item["line"], "ROS-KIND", f"{item['role']} 不支持 {kind}")
             )
@@ -376,21 +409,23 @@ def graph(root, files, options, output):
             manual.append(
                 dict(file=path, line=item["line"], reason="QoS 策略未知，需人工确认")
             )
-        groups[topic, item["name"]].append(item)
+        groups[family, item["name"]].append(item)
     incomplete = bool(manual)
     for group in groups.values():
         compare_group(group, issues, manual, options.get("require_peers", False))
-    topics = sorted(name for topic, name in groups if topic)
-    services = sorted(name for topic, name in groups if not topic)
+    topics = sorted(name for family, name in groups if family == "msg")
+    services = sorted(name for family, name in groups if family == "srv")
+    actions = sorted(name for family, name in groups if family == "action")
     return dict(
         topics=topics,
         services=services,
+        actions=actions,
         status="error" if incomplete else "fail" if issues else "pass",
         findings=issues,
         exceptions=manual,
         reason="部分端点无法静态核实" if incomplete else "",
         evidence=save(output, "endpoints", raw),
-        scope=f"{len(raw)} 条端点记录，识别 {len(topics)} 个话题、{len(services)} 个服务。核对名称、类型、话题可靠性及持久性，不展开命名空间、重映射或运行条件。",
+        scope=f"{len(raw)} 条端点记录，识别 {len(topics)} 个话题、{len(services)} 个服务、{len(actions)} 个 Action。核对名称、类型、话题可靠性及持久性，不展开命名空间、重映射或运行条件。",
     )
 
 

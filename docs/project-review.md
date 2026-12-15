@@ -245,3 +245,16 @@ compile_database = "build/compile_commands.json"
 - 使用匹配翻译单元的语言、宏定义、头文件目录、强制包含和部分编译选项。相对工作目录从数据库所在目录解析。工具只运行 cpp，不执行数据库中的编译命令。原始预处理输出保存在本轮证据目录，可能包含头文件内容。
 - 编译数据库、工作目录和显式包含目录应位于工程内。请预先生成构建所需头文件。系统工具链、交叉编译器内置宏、插件及响应文件无法完整复现。无法支持的编译选项、预处理失败或同一文件产生冲突内容会报告错误。
 - 回调结果中的 compilation 记录数据库摘要、采用的条目和成员文件。raw_files 列出没有预处理结果而用原始源码分析的文件。languages 记录实际解析语言。使用行标记还原源位置，复杂宏展开和跨文件拼接仍需对照编译器结果确认。
+
+## ROS 2 Action、回调绑定与节点退出
+
+ros2-graph 分开匹配同名的话题、服务和 Action。支持 Python ActionClient、ActionServer 的直接构造，以及 C++ rclcpp_action::create_client 和 create_server 的常见节点参数形式。名称或类型不能静态解析时需复核。require_peers 同样作用于 Action。ros2-packages 额外按 msg、srv、action 各段检查基本字段声明形状和段内重名，不能代替接口生成器。
+
+ros2-callbacks 对同一语句块上一句新建的空列表，识别将 append 直接传给订阅的写法。报告保留 ROS-LIST，提示核对积压风险。其他动态绑定仍需可验证的入口。
+
+把 ros2-lifecycle 加入 checks，从 full 起检查同一作用域内直接调用的 init、spin 与 shutdown 或 try_shutdown。建议明确列出入口文件，指定文件未发现入口时返回执行错误。未指定 files 时扫描所选源码，至少要有一个可识别入口。此规则核对源码顺序，不能验证异常路径、独立执行器和托管节点状态转换。
+
+```toml
+[settings.ros2-lifecycle]
+files = ["src/demo/main.cpp", "src/demo/view.py"]
+```

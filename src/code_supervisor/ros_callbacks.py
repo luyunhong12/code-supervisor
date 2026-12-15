@@ -1,5 +1,6 @@
 """追踪 ROS 2 注册点可达的阻塞操作和跨回调字段冲突。"""
 
+import ast
 from collections import defaultdict, deque
 
 from .call_index import CppIndex, PythonIndex
@@ -132,6 +133,16 @@ def callbacks(root, files, options, output):
                 record["blocking"] = None
                 continue
             record["entry"] = entry[0]
+            if isinstance(entry[1], ast.Attribute):
+                record["builtin_callback"] = ast.unparse(entry[1])
+                manual.append(
+                    dict(
+                        file=path,
+                        line=line,
+                        reason="列表 append 回调需人工确认消费速度和队列上限",
+                        rule="ROS-LIST",
+                    )
+                )
             trace(index, entry, record, fields, locks)
             for chain in record["blocking"]:
                 site = chain[-1]
@@ -149,7 +160,7 @@ def callbacks(root, files, options, output):
     if not records and not unparsed:
         raise CheckError("未找到可检查的 ROS 回调注册点")
     errors = []
-    if manual:
+    if any(row["blocking"] is None for row in records):
         errors.append("部分回调无法解析")
     if unparsed:
         errors.append(f"{len(unparsed)} 个源码文件语法树不完整，调用关系仅供复核")

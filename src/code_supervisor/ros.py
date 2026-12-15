@@ -9,6 +9,40 @@ from .config import inside, walk
 from .tasks import CheckError, save
 
 
+def field_issues(path, lines):
+    """按消息、服务或动作的各段分别检查重复字段和声明形状。
+
+    Args:
+        path: 工程内接口路径。
+        lines: 去掉行注释后的内容。
+    """
+    names = set()
+    for number, text in enumerate(lines, 1):
+        if not text:
+            continue
+        if text == "---":
+            names.clear()
+            continue
+        match = re.fullmatch(
+            r"([a-zA-Z][\w/]*(?:<=\d+)?(?:\[(?:<=)?\d*\])?)\s+([A-Za-z]\w*)(?:\s*=.*|\s+.*)?",
+            text,
+        )
+        if not match:
+            yield finding(
+                path,
+                number,
+                "ROS-FIELD",
+                "无法识别接口字段，需核对类型、名称和数组声明",
+            )
+            continue
+        name = match[2]
+        if name in names:
+            yield finding(
+                path, number, "ROS-FIELD-DUPLICATE", f"同一接口分段重复声明 {name}"
+            )
+        names.add(name)
+
+
 def interfaces(root, folder, cmake, issues):
     """检查简单字面量接口登记、文件存在性和请求响应分段。
 
@@ -42,6 +76,8 @@ def interfaces(root, folder, cmake, issues):
             lines = [
                 line.partition("#")[0].strip() for line in path.read_text().splitlines()
             ]
+            if separators is not None:
+                issues.extend(field_issues(path.relative_to(root).as_posix(), lines))
             if separators is not None and lines.count("---") != separators:
                 issues.append(
                     finding(

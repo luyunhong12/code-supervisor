@@ -148,12 +148,59 @@ class PythonIndex:
             scope = enclosing(scope, self.parents, SCOPES)
         return target, None
 
+    def list_callback(self, call, expr):
+        """仅识别同块上一句新建空列表后直接绑定的 append。
+
+        Args:
+            call: 注册表达式。
+            expr: 回调实参。
+        """
+        if not isinstance(expr, ast.Attribute) or expr.attr != "append":
+            return None
+        statement = self.parents.get(call)
+        if not isinstance(statement, ast.Expr):
+            return None
+        block = getattr(self.parents.get(statement), "body", None)
+        if (
+            not isinstance(block, list)
+            or statement not in block
+            or not block.index(statement)
+        ):
+            return None
+        previous = block[block.index(statement) - 1]
+        if (
+            not isinstance(previous, ast.Assign)
+            or len(previous.targets) != 1
+            or not isinstance(previous.value, ast.List)
+            or previous.value.elts
+        ):
+            return None
+        target = ast.unparse(previous.targets[0])
+        if ast.unparse(expr.value) != target or not re.fullmatch(
+            r"(?:self\.)?\w+", target
+        ):
+            return None
+        if any(
+            isinstance(child, (ast.Call, ast.NamedExpr, ast.Await))
+            for child in ast.walk(call)
+            if child is not call
+        ):
+            return None
+        return expr
+
     def callbacks(self):
         """枚举回调注册与入口。"""
         for path, node in self.registrations:
             kind = symbol(node.func)
             expr = argument(node, PYTHON[kind], "callback")
-            yield path, node.lineno, kind, self.resolve(path, expr)[1]
+            bound = (
+                self.list_callback(node, expr)
+                if kind == "create_subscription"
+                else None
+            )
+            yield path, node.lineno, kind, (
+                (path, bound) if bound else self.resolve(path, expr)[1]
+            )
 
     def writes(self, node):
         """辨别字段赋值、下标写入和常见容器修改。
@@ -193,6 +240,13 @@ class PythonIndex:
             body: 回调或被调用函数。
             accesses: 本次收集的字段访问。
         """
+        if isinstance(body, ast.Attribute):
+            owner = enclosing(body, self.parents, ast.ClassDef)
+            if owner and isinstance(body.value, ast.Attribute):
+                accesses.append(
+                    (path, owner.lineno, body.value.attr, body.lineno, True, ())
+                )
+            return
         stack = [
             (item, ())
             for item in ([body.body] if isinstance(body, ast.Lambda) else body.body)

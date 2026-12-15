@@ -161,3 +161,105 @@ def generate_launch_description():
     assert (
         review(tmp_path, {"test.launch.py": snippet}, "ros2-launch")["status"] == status
     )
+
+
+@pytest.mark.parametrize("kind,expected", [("Move", "pass"), ("Stop", "fail")])
+def test_action_pair(tmp_path, kind, expected):
+    """同名动作需匹配类型并与服务分组隔离。
+
+    Args:
+        tmp_path: 示例目录。
+        kind: 客户端动作类型。
+        expected: 预期结果。
+    """
+    row = review(
+        tmp_path,
+        {
+            "n.cpp": 'void run(){rclcpp_action::create_server<demo::action::Move>(node,"move",a,b,c);}',
+            "c.py": f"from demo.action import {kind} as M\nActionClient(node,M,'move')",
+        },
+        require_peers=True,
+    )
+    assert row["status"] == expected, row
+    assert row["actions"] == ["move"] and not row["services"]
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("rclpy.init()\ntry: rclpy.spin(n)\nfinally: rclpy.try_shutdown()", "pass"),
+        ("rclpy.spin(n)\nrclpy.shutdown()", "fail"),
+        ("def start(): rclpy.spin(n)\ndef stop(): rclpy.shutdown()", "fail"),
+        ("rclpy.init()\nrclpy.shutdown()\nrclpy.spin(n)", "fail"),
+        ("executor.spin()", "error"),
+    ],
+)
+def test_lifecycle(tmp_path, text, expected):
+    """核对入口，同名调用不能跨函数补齐。
+
+    Args:
+        tmp_path: 临时目录。
+        text: 示例程序。
+        expected: 预期状态。
+    """
+    row = review(tmp_path, {"app.py": text}, "ros2-lifecycle", files=["app.py"])
+    assert row["status"] == expected, row
+
+
+def test_cpp_lifecycle(tmp_path):
+    """同一行的生命周期事件使用列号排序。
+
+    Args:
+        tmp_path: 临时目录。
+    """
+    row = review(
+        tmp_path,
+        {"n.cpp": "int main(){rclcpp::init();rclcpp::spin(node);rclcpp::shutdown();}"},
+        "ros2-lifecycle",
+    )
+    assert row["status"] == "pass", row
+
+
+@pytest.mark.parametrize(
+    "binding,status",
+    [("[]", "pass"), ("other()", "error"), ("[]\n  self.data=other()", "error")],
+)
+def test_list_binding(tmp_path, binding, status):
+    """只有紧邻新建列表时才识别列表内建方法。
+
+    Args:
+        tmp_path: 示例工程。
+        binding: 绑定语句。
+        status: 预期状态。
+    """
+    row = review(
+        tmp_path,
+        {
+            "n.py": f"class N:\n def setup(self):\n  self.data={binding}\n  self.node.create_subscription(T,'t',self.data.append,10)"
+        },
+        "ros2-callbacks",
+    )
+    assert row["status"] == status, row
+    if status == "pass":
+        assert row["exceptions"][0]["rule"] == "ROS-LIST"
+
+
+def test_action_fields():
+    """动作各段允许同名字段，单段重复或残缺声明必须报告。"""
+    from code_supervisor.ros import field_issues
+
+    rows = list(
+        field_issues(
+            "a.action",
+            [
+                "string<=32 id",
+                "---",
+                "uint32 id",
+                "uint64 id",
+                "---",
+                "int32[]",
+                "pkg/T[<=8] result",
+            ],
+        )
+    )
+    assert [row["line"] for row in rows] == [4, 6]

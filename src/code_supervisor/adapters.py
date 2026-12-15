@@ -7,6 +7,7 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "ros2-lifecycle": ("lifecycle", "lifecycle", None, "full", False),
     "python-cleanup": ("cleanup", "cleanup", "python", "full", False),
     "python-lock-order": ("lock_order", "check", "python", "full", False),
     "ros2-callbacks": ("ros_callbacks", "callbacks", None, "full", False),
@@ -69,6 +70,7 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "ros2-lifecycle": set(),
     "python-cleanup": set(),
     "python-lock-order": {"locks"},
     "ros2-callbacks": {"guard_locks", "compile_database"},
