@@ -666,3 +666,37 @@ def test_sanitizer_package_identity(tmp_path):
     assert len(issues) == 2
     for package, issue in zip(["alpha", "beta"], issues):
         assert package in issue["message"] and "child" in issue["message"]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [dict(count=1, line_number=2), dict(count=0, line_number=2)],
+        [dict(count=-1)],
+        [dict(count=True)],
+        [dict(count=0, branches=[dict(count=-1)])],
+        [dict(count=1, branches=[{}])],
+    ],
+)
+def test_invalid_merged_coverage(lines):
+    """重复行或无效计数不能算作合并后的测量结果。
+
+    Args:
+        lines: 模拟行数据。
+    """
+    with pytest.raises(CheckError, match="gcovr"):
+        native.line_coverage([dict(file="main.cpp", lines=lines)])
+
+
+def test_branch_gaps():
+    """命中行也可能含未执行分支，重复文件须先合并。"""
+    row = dict(
+        file="main.cpp",
+        lines=[dict(count=2, line_number=4, branches=[dict(count=2), dict(count=0)])],
+    )
+    with pytest.raises(CheckError, match="重复"):
+        native.line_coverage([row, row])
+    assert native.line_coverage([row]) == 100
+    assert native.coverage_details([row])["uncovered_branches"] == [
+        dict(file="main.cpp", line=4, index=1)
+    ]

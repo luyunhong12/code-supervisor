@@ -423,8 +423,24 @@ def line_coverage(rows):
         rows: 已按检查范围过滤的 gcovr 文件记录。
     """
     covered = total = 0
+    files = set()
     for row in rows:
+        if row["file"] in files:
+            raise CheckError("gcovr 文件重复，须先合并进程覆盖数据")
+        files.add(row["file"])
+        seen = set()
         for line in row["lines"]:
+            number = line.get("line_number")
+            if number is not None:
+                if type(number) is not int or number < 1 or number in seen:
+                    raise CheckError("gcovr 行号无效或重复")
+                seen.add(number)
+            counts = [
+                line.get("count", 0),
+                *(b.get("count") for b in line.get("branches", [])),
+            ]
+            if any(type(count) is not int or count < 0 for count in counts):
+                raise CheckError("gcovr 行或分支计数缺失或无效")
             if not line.get("gcovr/noncode", False):
                 total += 1
                 covered += line.get("count", 0) > 0
@@ -848,6 +864,12 @@ def coverage_details(rows):
             dict(file=name, line=line.get("line_number"))
             for name, line in lines
             if not line.get("count")
+        ],
+        uncovered_branches=[
+            dict(file=name, line=line.get("line_number"), index=index)
+            for name, line in lines
+            for index, branch in enumerate(line.get("branches", []))
+            if branch["count"] == 0
         ],
         uncovered_functions=[
             dict(file=name, name=func["name"])

@@ -87,3 +87,7 @@ ros_states = { "/node" = ["inactive", "active"] }
 ```
 
 项目验收命令每轮生成的 JSON 示例为 `{"checks":{"ready":true},"ros_topics":{"/state":{"type":"demo/msg/State","received":1}},"ros_states":{"/node":["inactive","active"]}}`。多轮检查另需配置 limits 并提供 metrics。缺少证据或计数格式不合法时报告错误，接收为零、类型或状态顺序不符时验收失败。已用隔离命令验证报告协议，尚未接入真实节点。
+
+## 第十九轮验证
+
+覆盖率检查拒绝重复的文件和行号、无效计数和缺失的分支计数，缺失行计数按未覆盖处理，并按文件、行号、行内零基序号列出未命中分支。GCC 插桩的同一示例用两个独立进程分别覆盖两个分支，gcovr 汇总后入口命中两次，两条返回路径各一次。真实 ROS 多进程合并仍需验证。
