@@ -106,7 +106,10 @@ def test_package_tests(tmp_path, monkeypatch, body):
         "ctest-alpha.xml": "<testsuite><testcase/></testsuite>",
         "ctest-beta.xml": f"<testsuite>{body}</testsuite>",
     }
-    install_runner(monkeypatch, native, tmp_path, payload)
+    (tmp_path / "install").mkdir()
+    setup = tmp_path / "install/local_setup.bash"
+    setup.touch()
+    calls = install_runner(monkeypatch, native, tmp_path, payload)
     args = (
         tmp_path,
         tmp_path / "build",
@@ -119,6 +122,7 @@ def test_package_tests(tmp_path, monkeypatch, body):
             native.test_project(*args)
     else:
         code, log, count = native.test_project(*args)
+        assert all(call[0][0][6:8] == [str(setup), "/tool/ctest"] for call in calls)
         assert (code, count) == (0, 2)
         assert set(json.loads(log.read_text())) == {"alpha", "beta"}
 
@@ -145,3 +149,49 @@ def test_package_coverage(tmp_path):
     assert native.line_coverage(rows) == 75
     with pytest.raises(CheckError, match="beta"):
         native.package_coverage(tmp_path, rows[:1], packages)
+
+
+def test_missing_workspace_setup(tmp_path):
+    """未生成工作区环境时拒绝使用宿主机同名包运行测试。
+
+    Args:
+        tmp_path: 新建工作空间目录。
+    """
+    with pytest.raises(CheckError, match="local_setup"):
+        native.test_project(
+            tmp_path,
+            tmp_path / "build",
+            dict(colcon_packages=["one"]),
+            tmp_path,
+            "tests",
+        )
+
+
+def test_template_instances():
+    """有摘要的不同模板实例共用物理行，重复实例仍须报错。"""
+    first = {
+        "line_number": 1,
+        "count": 0,
+        "function_name": "f<int>",
+        "gcovr/md5": "x",
+        "branches": [dict(count=0)],
+    }
+    second = dict(first, count=3, function_name="f<long>", branches=[dict(count=2)])
+    rows = [dict(file="f.cpp", lines=native.merge_instances([first, second]))]
+    assert len(rows[0]["lines"]) == 1 and native.line_coverage(rows) == 100
+    assert native.coverage_details(rows)["branches"] == 50
+    for bad in [first, dict(second, **{"gcovr/md5": "other"}), dict(second, count=-1)]:
+        with pytest.raises(CheckError):
+            native.merge_instances([first, bad])
+
+
+def test_gcovr_demangled():
+    """新版 gcovr 只提供解码后的函数名，未执行函数仍须列入盲区。"""
+    row = dict(
+        file="a.cpp",
+        lines=[],
+        functions=[dict(demangled_name="a()", execution_count=0)],
+    )
+    assert native.coverage_details([row])["uncovered_functions"] == [
+        dict(file="a.cpp", name="a()")
+    ]

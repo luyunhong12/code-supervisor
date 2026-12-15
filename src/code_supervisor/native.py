@@ -254,6 +254,10 @@ def test_project(work, build, options, output, label, accept_failure=False):
     if packages:
         single = dict(options)
         del single["colcon_packages"]
+        setup = work / "install/local_setup.bash"
+        if not setup.is_file() or setup.resolve() != setup:
+            raise CheckError("未找到本轮 colcon 工作区的真实 install/local_setup.bash")
+        single["_colcon_setup"] = str(setup)
         summary = {}
         for package in packages:
             code, log, count = test_project(
@@ -272,8 +276,20 @@ def test_project(work, build, options, output, label, accept_failure=False):
     junit = output / (label + ".xml")
     if junit.exists() or junit.is_symlink():
         raise CheckError(f"拒绝复用已有 CTest 报告：{junit}")
+    prefix = []
+    if "_colcon_setup" in options:
+        prefix = [
+            tool("bash"),
+            "--noprofile",
+            "--norc",
+            "-c",
+            'unset COLCON_CURRENT_PREFIX; source "$1" && shift && exec "$@"',
+            "supervisor-ctest",
+            options["_colcon_setup"],
+        ]
     log, code = run(
         [
+            *prefix,
             tool("ctest"),
             "--test-dir",
             str(build),
@@ -415,6 +431,54 @@ def clang_tidy(root, files, options, output):
     )
 
 
+def merge_instances(lines):
+    """按物理行合并带同一源码摘要的不同模板实例，保留所有分支计数。
+
+    Args:
+        lines: 单文件的原始 gcovr 行数据。
+    """
+    grouped = {}
+    result = []
+    for item in lines:
+        number = item.get("line_number")
+        if type(number) is not int:
+            result.append(item)
+            continue
+        if number not in grouped:
+            grouped[number] = []
+        grouped[number].append(item)
+    for group in grouped.values():
+        first = group[0]
+        if len(group) == 1:
+            result.append(first)
+            continue
+        names = set()
+        for item in group:
+            name = item.get("function_name")
+            digest = item.get("gcovr/md5")
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or name in names
+                or not isinstance(digest, str)
+                or not digest
+                or digest != first.get("gcovr/md5")
+                or item.get("gcovr/noncode", False) != first.get("gcovr/noncode", False)
+                or type(item.get("count")) is not int
+                or item["count"] < 0
+            ):
+                raise CheckError("gcovr 行号重复，缺少唯一函数名或一致的行证据")
+            names.add(name)
+        result.append(
+            dict(
+                first,
+                count=sum(item["count"] for item in group),
+                branches=[b for item in group for b in item.get("branches", [])],
+            )
+        )
+    return result
+
+
 def line_coverage(rows):
     """按可执行行数计算覆盖率，拒绝零分母。
 
@@ -503,6 +567,8 @@ def cpp_coverage(root, files, options, output):
     rows = [row for row in data.get("files", []) if row["file"] in names]
     if set(names) - {row["file"] for row in rows}:
         raise CheckError("选定 C++ 文件缺少覆盖数据，请核对构建和 files 范围")
+    for row in rows:
+        row["lines"] = merge_instances(row["lines"])
     rate = line_coverage(rows)
     from .trends import coverage_page
 
@@ -886,7 +952,7 @@ def coverage_details(rows):
             if branch["count"] == 0
         ],
         uncovered_functions=[
-            dict(file=name, name=func["name"])
+            dict(file=name, name=func.get("demangled_name") or func["name"])
             for name, func in functions
             if not func["execution_count"]
         ],
