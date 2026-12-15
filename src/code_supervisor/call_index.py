@@ -99,6 +99,30 @@ class PythonIndex:
                 elif isinstance(node, ast.Call) and symbol(node.func) in PYTHON:
                     self.registrations.append((path, node))
 
+    def exported(self, target):
+        """沿显式模块重导出查找唯一定义，遇到循环、重绑定或歧义即停止。
+
+        Args:
+            target: 已展开当前作用域别名的限定名。
+        """
+        seen = set()
+        while target not in seen:
+            seen.add(target)
+            module, _, name = target.rpartition(".")
+            paths = self.modules.get(module, [])
+            if len(paths) != 1:
+                break
+            scope = self.trees[paths[0]]
+            key = (scope, name)
+            matches = self.functions.get(key, [])
+            aliases = self.imports.get(key, [])
+            if key in self.assigned or len(matches) + len(aliases) != 1:
+                break
+            if matches:
+                return target, matches[0]
+            target = aliases[0]
+        return target, None
+
     def resolve(self, path, expr):
         """返回展开别名后的调用名和唯一可达定义。
 
@@ -138,13 +162,7 @@ class PythonIndex:
                     if matches:
                         return target, matches[0] if not tail else None
                     target = aliases[0] + ("." + tail if tail else "")
-                    module, _, name = target.rpartition(".")
-                    paths = self.modules.get(module, [])
-                    if len(paths) == 1:
-                        matches = self.functions.get((self.trees[paths[0]], name), [])
-                        if len(matches) == 1:
-                            return target, matches[0]
-                    break
+                    return self.exported(target)
             scope = enclosing(scope, self.parents, SCOPES)
         return target, None
 

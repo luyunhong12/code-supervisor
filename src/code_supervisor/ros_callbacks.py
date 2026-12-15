@@ -144,6 +144,16 @@ def callbacks(root, files, options, output):
                     )
                 )
             trace(index, entry, record, fields, locks)
+            for site in record["unresolved"]:
+                if site["target"] == "<动态调用>":
+                    manual.append(
+                        dict(
+                            file=site["file"],
+                            line=site["line"],
+                            rule="ROS-DYNAMIC",
+                            reason=f"{path}:{line} 注册的回调含动态调用，需核对运行时目标及阻塞行为",
+                        )
+                    )
             for chain in record["blocking"]:
                 site = chain[-1]
                 message = (

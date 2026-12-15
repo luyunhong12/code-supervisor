@@ -476,3 +476,72 @@ def test_reference_overload(tmp_path):
         },
     )
     assert row["calls"] == dict(resolved=0, unresolved=1, blocking=0)
+
+
+@pytest.mark.parametrize(
+    "registration", ["node.create_timer(1,cb)", "node.create_timer(1,lambda:cb())"]
+)
+def test_package_reexport(tmp_path, registration):
+    """跨包重导出的回调和辅助函数均可定位真实阻塞点。
+
+    Args:
+        tmp_path: 测试工程根目录。
+        registration: 直接注册或经匿名回调调用。
+    """
+    row = review(
+        tmp_path,
+        {
+            "node.py": "from pkg import exported as cb\n" + registration,
+            "pkg/__init__.py": "from .api import invoke as exported",
+            "pkg/api.py": "from .worker import tick as invoke",
+            "pkg/worker.py": "import time\ndef tick(): time.sleep(1)",
+        },
+    )
+    assert row["status"] == "fail", row
+    assert row["findings"][0]["file"] == "pkg/worker.py"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from pkg import exported as tick",
+        "from .worker import tick\ntick=other",
+        "from .worker import tick\nfrom .other import tick",
+    ],
+)
+def test_ambiguous_reexport(tmp_path, source):
+    """循环重导出、赋值和重复导入均不能猜测回调入口。
+
+    Args:
+        tmp_path: 测试目录。
+        source: 含歧义的模块。
+    """
+    row = review(
+        tmp_path,
+        {
+            "node.py": "from pkg import exported\nnode.create_timer(1,exported)",
+            "pkg/__init__.py": "from .api import tick as exported",
+            "pkg/api.py": source,
+            "pkg/worker.py": "def tick(): pass",
+        },
+    )
+    assert row["status"] == "error" and row["exceptions"]
+
+
+@pytest.mark.parametrize(
+    "call", ["getattr(obj, method)()", "handlers[key]()", "factory()()"]
+)
+def test_dynamic_call_review(tmp_path, call):
+    """动态目标单列人工复核，记录真实调用位置和注册来源。
+
+    Args:
+        tmp_path: 工程根目录。
+        call: 无法静态绑定的调用。
+    """
+    row = review(
+        tmp_path, {"node.py": "def cb():\n " + call + "\nnode.create_timer(1,cb)"}
+    )
+    (review_item,) = row["exceptions"]
+    assert review_item["rule"] == "ROS-DYNAMIC" and review_item["line"] == 2
+    assert "node.py:3" in review_item["reason"]
+    assert row["calls"]["unresolved"] >= 1
