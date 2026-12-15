@@ -76,6 +76,8 @@ limits = { latency_ms = 50 }
 
 `--profile stability` 执行 quick、full 和稳定性检查，要求 full 必需项和 stability 完成。`--profile release` 汇总所有模式及必需项，并要求非空的 `required.release`。两者都需要 `--run-commands` 授权。发布模式只执行配置中指定的检查，不会自行上传发布包。
 
+同一张设置表中可增加 `minimums = { throughput = 40 }`，测量程序同时在 metrics 中写入 throughput 实测值。acceptance 和 stability 均支持上下限，恰好等于边界时通过。stability 仍要求非空 limits。单轮报告的 measurements 包含实测值及上下限，多轮报告的 metrics 包含最小值、峰值和从 1 开始的越界轮次 failed_rounds。
+
 ## ROS 2 多包 C++ 检查
 
 先加载目标 ROS 2 发行版的环境，确认 `colcon`、CMake 和所选分析器可用。以下是独立的两包配置。接入已有项目时，把需要的检查名和设置合并到原配置中。

@@ -119,7 +119,7 @@ def acceptance(root, files, options, output):
     Args:
         root: 工程根目录。
         files: 本次源码清单，由入口记录快照。
-        options: inputs、argv、report 必填；limits 可设数值最大值门槛。
+        options: inputs、argv、report 必填；limits 和 minimums 分别指定上下限。
         output: 本次证据目录。
 
     Returns:
@@ -154,16 +154,29 @@ def acceptance(root, files, options, output):
         for name, value in checks.items()
         if not value
     ]
-    for name, limit in options.get("limits", {}).items():
-        value = data.get("metrics", {}).get(name)
+    upper = options.get("limits", {})
+    lower = options.get("minimums", {})
+    measurements = {}
+    metrics = data.get("metrics", {})
+    for name in sorted(upper.keys() | lower.keys()):
+        value = metrics.get(name) if isinstance(metrics, dict) else None
         if (
             isinstance(value, bool)
             or not isinstance(value, (int, float))
             or not math.isfinite(value)
         ):
             raise CheckError(f"验收指标缺失或非有限：{name}")
-        if value > limit:
-            issues.append(finding("", 1, "PERFORMANCE", f"{name}={value} 超过 {limit}"))
+        measurements[name] = dict(
+            actual=value, lower=lower.get(name), upper=upper.get(name)
+        )
+        if name in upper and value > upper[name]:
+            issues.append(
+                finding("", 1, "PERFORMANCE", f"{name}={value} 超过 {upper[name]}")
+            )
+        if name in lower and value < lower[name]:
+            issues.append(
+                finding("", 1, "PERFORMANCE", f"{name}={value} 低于 {lower[name]}")
+            )
     issues.extend(ros_issues(data, options))
     durations = recovery_times(data, options.get("recovery_ms", {}), issues)
     if code and not issues:
@@ -172,6 +185,7 @@ def acceptance(root, files, options, output):
         status="fail" if issues else "pass",
         findings=issues,
         recovery_ms=durations,
+        measurements=measurements,
         evidence=save(output, "acceptance", data),
         scope="项目定义的业务、性质或性能判据；不能自动推断物理模型是否真实",
     )
@@ -190,23 +204,33 @@ def stability(root, files, options, output):
     limits = options.get("limits")
     if not limits:
         raise CheckError("稳定性检查需要声明非空指标上限 limits")
+    lower = options.get("minimums", {})
+    keys = sorted(limits.keys() | lower.keys())
     issues, samples, slowest = [], [], {}
     for index in range(1, rounds + 1):
         folder = output / f"round-{index}"
         folder.mkdir()
         result = acceptance(root, files, options, folder)
-        metrics = json.loads((folder / "acceptance.json").read_text())["metrics"]
+        metrics = result["measurements"]
         for key, elapsed in result["recovery_ms"].items():
             slowest[key] = max(slowest.get(key, 0), elapsed)
-        samples.append({key: metrics[key] for key in limits})
+        samples.append({key: metrics[key]["actual"] for key in keys})
         for issue in result["findings"]:
             issues.append(dict(issue, message=f"第 {index} 轮 {issue['message']}"))
     summary = {
         key: dict(
             minimum=min(row[key] for row in samples),
             peak=max(row[key] for row in samples),
+            lower=lower.get(key),
+            upper=limits.get(key),
+            failed_rounds=[
+                index
+                for index, row in enumerate(samples, 1)
+                if (key in lower and row[key] < lower[key])
+                or (key in limits and row[key] > limits[key])
+            ],
         )
-        for key in limits
+        for key in keys
     }
     return dict(
         status="fail" if issues else "pass",

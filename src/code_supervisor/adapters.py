@@ -98,6 +98,7 @@ OPTIONS = {
         "report",
         "limits",
         "rounds",
+        "minimums",
         "recovery_ms",
         "ros_topics",
         "ros_states",
@@ -155,7 +156,15 @@ OPTIONS = {
     "cpp-mutation": MULTI_PACKAGE | {"max_mutants"},
     "runtime-dependencies": {"inputs", "runner", "scenarios", "architecture"},
     "business-contracts": {"inputs", "argv", "contract"},
-    "acceptance": {"inputs", "argv", "report", "limits", "ros_topics", "ros_states"},
+    "acceptance": {
+        "inputs",
+        "argv",
+        "report",
+        "limits",
+        "minimums",
+        "ros_topics",
+        "ros_states",
+    },
 }
 
 
@@ -401,6 +410,22 @@ def validate_settings(settings):
             )
         ):
             raise ValueError("limits 必须为有限数值映射")
+        if "minimums" in options:
+            lower = options["minimums"]
+            upper = options.get("limits", {})
+            if (
+                not isinstance(lower, dict)
+                or not lower
+                or any(
+                    not isinstance(key, str)
+                    or not key.strip()
+                    or type(value) not in {int, float}
+                    or not math.isfinite(value)
+                    or (key in upper and value > upper[key])
+                    for key, value in lower.items()
+                )
+            ):
+                raise ValueError("minimums 需要非空有限数值映射且下限不能超过上限")
         if name == "resource-monitor":
             from .resources import METRICS
 

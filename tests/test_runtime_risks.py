@@ -555,3 +555,56 @@ def test_bad_ros_evidence_settings(options):
     """
     with pytest.raises(ValueError):
         validate_settings({"stability": options})
+
+
+@pytest.mark.parametrize(
+    "rate,status", [(10, "pass"), (9, "fail"), (None, "error"), (False, "error")]
+)
+def test_stability_minimum(tmp_path, rate, status):
+    """同时核对时延上限和吞吐量下限，列出每个越界轮次。
+
+    Args:
+        tmp_path: 临时项目。
+        rate: 模拟吞吐量。
+        status: 预期状态。
+    """
+    data = dict(checks=dict(ok=True), metrics=dict(delay=3, rate=rate))
+    (tmp_path / "report.py").write_text(
+        f"import pathlib,sys\npathlib.Path(sys.argv[1]).write_text({json.dumps(data)!r})"
+    )
+    settings = dict(
+        stability=dict(
+            inputs=["report.py"],
+            argv=["{python}", "report.py", "{report}"],
+            report="run.json",
+            limits={"delay": 3},
+            minimums={"delay": 3, "rate": 10},
+            rounds=2,
+        )
+    )
+    validate_settings(settings)
+    row = advanced_checks(
+        tmp_path,
+        dict(checks=["stability"], settings=settings),
+        {"report.py": "python"},
+        tmp_path,
+        "stability",
+        True,
+    )[0]
+    assert row["status"] == status, row
+    if status != "error":
+        assert row["metrics"]["rate"]["failed_rounds"] == ([1, 2] if rate == 9 else [])
+        assert row["metrics"]["delay"]["failed_rounds"] == []
+
+
+@pytest.mark.parametrize(
+    "bounds", [{}, {"rate": True}, {"delay": 5}, {"rate": float("nan")}]
+)
+def test_invalid_minimums(bounds):
+    """拒绝无效下限和自相矛盾的验收区间。
+
+    Args:
+        bounds: 待核对下限。
+    """
+    with pytest.raises(ValueError, match="minimums"):
+        validate_settings(dict(acceptance=dict(limits={"delay": 3}, minimums=bounds)))
