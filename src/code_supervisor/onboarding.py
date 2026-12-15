@@ -258,7 +258,14 @@ def toolchain_identity(project):
     import importlib.metadata
 
     result = {}
-    for name in ("black", "ruff", "coverage", "tree-sitter-cpp", "tomlkit"):
+    for name in (
+        "black",
+        "ruff",
+        "coverage",
+        "tree-sitter-c",
+        "tree-sitter-cpp",
+        "tomlkit",
+    ):
         try:
             result[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:

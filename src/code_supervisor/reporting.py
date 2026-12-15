@@ -302,7 +302,7 @@ def doctor(language="all", verify=False):
             "detect-secrets",
             "hypothesis",
         ),
-        "cpp": ("lizard", "tree-sitter", "tree-sitter-cpp"),
+        "cpp": ("lizard", "tree-sitter", "tree-sitter-c", "tree-sitter-cpp"),
     }
     groups = ("python", "cpp") if language == "all" else (language,)
     for name in dict.fromkeys(name for group in groups for name in executables[group]):

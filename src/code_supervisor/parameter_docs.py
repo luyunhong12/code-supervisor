@@ -13,7 +13,7 @@ from .configuration_docs import (
 )
 from .structured_docs import toml_parameters, ini_parameters
 from .config import inside, walk
-from .cpp import nodes, preceding, targets, cpp_parameter_source
+from .cpp import nodes, preceding, targets, document_tree
 from .cpp import qt_parameter_source as qt_parameter_source
 from .tasks import CheckError, save
 
@@ -121,20 +121,17 @@ def doxygen_arguments(doc):
     return result
 
 
-def cpp_parameters(source):
+def cpp_parameters(source, path="input.cpp"):
     """读取可解析C++声明/定义的具名形参，解析错误不会当作全部通过。
 
     Args:
         source: UTF-8源码字节。
+        path: 用于区分 C 和 C++ 的文件路径。
 
     Returns:
         参数记录、未命名形参例外、语法树是否完整。
     """
-    from tree_sitter import Language, Parser
-    import tree_sitter_cpp
-
-    source = cpp_parameter_source(source)
-    tree = Parser(Language(tree_sitter_cpp.language())).parse(source)
+    source, tree = document_tree(path, source)
     records, exceptions = [], []
     for node in targets(tree):
         if node.type in {"class_specifier", "struct_specifier", "enum_specifier"}:
@@ -354,7 +351,7 @@ def parameter_docs(root, files, options, output):
             if language == "python":
                 rows, skipped = python_parameters(data.decode("utf-8-sig"))
             elif language == "cpp":
-                rows, skipped, complete = cpp_parameters(data)
+                rows, skipped, complete = cpp_parameters(data, name)
                 if not complete:
                     errors.append(
                         dict(

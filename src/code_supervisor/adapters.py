@@ -71,7 +71,7 @@ MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
     "python-cleanup": set(),
     "python-lock-order": {"locks"},
-    "ros2-callbacks": {"guard_locks"},
+    "ros2-callbacks": {"guard_locks", "compile_database"},
     "resource-monitor": {
         "inputs",
         "argv",
@@ -155,6 +155,11 @@ def validate_settings(settings):
     for name, options in settings.items():
         if not isinstance(options, dict) or set(options) - (COMMON | OPTIONS[name]):
             raise ValueError(f"{name} 含未知设置项")
+        if "compile_database" in options and (
+            not isinstance(options["compile_database"], str)
+            or not options["compile_database"].strip()
+        ):
+            raise ValueError("compile_database 需要工程内的数据库路径")
         if name == "python-lock-order" or "guard_locks" in options:
             locks = options.get(
                 "locks" if name == "python-lock-order" else "guard_locks"
@@ -439,6 +444,7 @@ def advanced_checks(root, cfg, files, output, profile, enabled):
         elif (
             executes
             or options.get("executable")
+            or options.get("compile_database")
             or (name == "parameter-docs" and "javascript" in files.values())
         ) and not enabled:
             result = dict(

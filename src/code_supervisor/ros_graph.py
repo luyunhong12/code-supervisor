@@ -224,10 +224,9 @@ def cpp_endpoints(path, aliases):
         path: C++ 源码路径。
         aliases: 当前检查范围的类型别名候选集。
     """
-    from tree_sitter import Language, Parser
-    import tree_sitter_cpp
+    from .cpp import parse_native
 
-    tree = Parser(Language(tree_sitter_cpp.language())).parse(path.read_bytes())
+    tree, _ = parse_native(path, path.read_bytes())
     if tree.root_node.has_error:
         raise CheckError(f"{path.name} C++ 语法树不完整")
     for node in nodes(tree.root_node):

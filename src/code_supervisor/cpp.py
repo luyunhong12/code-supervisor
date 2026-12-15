@@ -213,6 +213,45 @@ def cpp_parameter_source(source):
     return source
 
 
+def parse_native(path, source, language=None):
+    """按翻译单元语言选取语法，未知头文件优先 C++ 再尝试 C。
+
+    Args:
+        path: 相对文件路径。
+        source: 原始或预处理后的源码字节。
+        language: 编译数据库明确指定的语言。
+    """
+    from tree_sitter import Language, Parser
+    from pathlib import Path
+
+    suffix = Path(path).suffix
+    if language == "c" or (language is None and suffix == ".c"):
+        import tree_sitter_c
+
+        return Parser(Language(tree_sitter_c.language())).parse(source), "c"
+    import tree_sitter_cpp
+
+    tree = Parser(Language(tree_sitter_cpp.language())).parse(source)
+    if not language and suffix == ".h" and tree.root_node.has_error:
+        alternative, kind = parse_native(path, source, "c")
+        if not alternative.root_node.has_error:
+            return alternative, kind
+    return tree, "c++"
+
+
+def document_tree(path, source):
+    """只对非 C 源文件应用现有的 C++ 文档语法适配。
+
+    Args:
+        path: 文件名。
+        source: 原始字节。
+    """
+    if not str(path).endswith(".c"):
+        source = cpp_parameter_source(source)
+    tree, _ = parse_native(path, source)
+    return source, tree
+
+
 def cpp_docs(root, files):
     """检查文件、可解析类型和函数的中文 Doxygen 概述。
 
@@ -225,16 +264,11 @@ def cpp_docs(root, files):
         本检查不替代 Doxygen 官方生成器或编译器，不检查宏展开后的接口、
         参数对应、成员单位及文档真实性；这些进入人工审查。
     """
-    from tree_sitter import Language, Parser
-    import tree_sitter_cpp
-
-    parser = Parser(Language(tree_sitter_cpp.language()))
     issues = []
     errors = []
     count = 0
     for file in files:
-        source = cpp_parameter_source((root / file).read_bytes())
-        tree = parser.parse(source)
+        source, tree = document_tree(file, (root / file).read_bytes())
         if tree.root_node.has_error:
             errors.append(file)
         comments = [

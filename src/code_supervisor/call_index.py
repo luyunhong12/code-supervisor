@@ -5,7 +5,7 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 import re
 
-from .cpp import nodes
+from .cpp import nodes, parse_native
 from .cpp_flow import (
     cpp_scope,
     cpp_name,
@@ -292,25 +292,25 @@ class PythonIndex:
 class CppIndex:
     """按限定名称关联 C++ 普通函数、成员函数及内联回调。"""
 
-    def __init__(self, root, paths):
+    def __init__(self, root, paths, expanded=None):
         """建立所选源码的定义索引。
 
         Args:
             root: 工程根目录。
             paths: C++ 源码路径。
+            expanded: 按源文件恢复行号后的预处理输入。
         """
         self.functions = defaultdict(list)
         self.registrations = []
         self.unparsed = []
         self.fields = defaultdict(list)
-        if not paths:
-            return
-        from tree_sitter import Language, Parser
-        import tree_sitter_cpp
-
-        parser = Parser(Language(tree_sitter_cpp.language()))
+        self.languages = {}
         for path in paths:
-            tree = parser.parse((root / path).read_bytes())
+            if expanded and path in expanded:
+                lang, data = expanded[path]
+            else:
+                lang, data = None, (root / path).read_bytes()
+            tree, self.languages[path] = parse_native(path, data, lang)
             if tree.root_node.has_error:
                 self.unparsed.append(path)
                 continue

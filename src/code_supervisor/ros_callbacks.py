@@ -6,6 +6,7 @@ from .call_index import CppIndex, PythonIndex
 from .checks import finding
 from .ros_graph import sources
 from .tasks import CheckError, save
+from .translation import preprocess
 
 
 def protections(guards, locks):
@@ -103,8 +104,13 @@ def callbacks(root, files, options, output):
     fields = defaultdict(list)
     unparsed = []
     locks = frozenset(options.get("guard_locks", []))
-    for language, cls in (("python", PythonIndex), ("cpp", CppIndex)):
-        index = cls(root, [path for path in paths if files[path] == language])
+    native = [path for path in paths if files[path] == "cpp"]
+    expanded, compilation = preprocess(root, native, options, output)
+    cpp = CppIndex(root, native, expanded)
+    for index in (
+        PythonIndex(root, [path for path in paths if files[path] == "python"]),
+        cpp,
+    ):
         unparsed.extend(index.unparsed)
         for path, line, kind, entry in index.callbacks():
             record = dict(
@@ -158,6 +164,8 @@ def callbacks(root, files, options, output):
         reason="，".join(errors),
         unparsed_files=sorted(unparsed),
         evidence=save(output, "callbacks", records),
+        languages=cpp.languages,
+        compilation=compilation,
         calls=dict(resolved=resolved, blocking=blocked, unresolved=unresolved),
         scope=f"共 {len(records)} 个回调注册点，{resolved} 个已展开调用，{blocked} 个潜在阻塞点，{unresolved} 个未展开调用（含外部库），仅跟踪可静态定位的实现，不推断宏、动态分派和执行器调度",
     )
