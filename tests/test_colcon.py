@@ -261,3 +261,32 @@ def test_leak_case(tmp_path):
         and records[0]["case"] == "probe"
         and records[0]["bytes"] == 10
     )
+
+
+def test_branch_plan():
+    """普通与异常分支分列，保留未命中的索引且不遗漏未执行行。"""
+    rows = [
+        dict(
+            file="driver.cpp",
+            lines=[
+                dict(
+                    line_number=1,
+                    count=9,
+                    branches=[dict(count=1), dict(count=0, throw=True), dict(count=0)],
+                ),
+                dict(line_number=2, count=0, branches=[dict(count=0), dict(count=0)]),
+                dict(line_number=3, count=1, branches=[dict(count=1)]),
+                {"gcovr/noncode": True, "branches": [dict(count=0)]},
+            ],
+        )
+    ]
+    plan = native.branch_plan(rows)
+    assert [(r["kind"], r["line"], r["indices"]) for r in plan] == [
+        ("unreached", 2, [0, 1]),
+        ("partial", 1, [2]),
+        ("exception", 1, [1]),
+    ]
+    assert sum(r["missing"] for r in plan) == len(
+        native.coverage_details(rows)["uncovered_branches"]
+    )
+    assert native.branch_plan([]) == []

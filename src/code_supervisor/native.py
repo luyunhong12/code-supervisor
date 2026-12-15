@@ -687,6 +687,7 @@ def cpp_coverage(root, files, options, output):
     for row in rows:
         row["lines"] = merge_instances(row["lines"])
     rate = line_coverage(rows)
+    plan = branch_plan(rows)
     from .trends import coverage_page
 
     packages = options.get("colcon_packages", [])
@@ -704,6 +705,8 @@ def cpp_coverage(root, files, options, output):
         coverage=rate,
         package_coverage=per_package,
         coverage_details=coverage_details(rows),
+        branch_plan=save(output, "branch-plan", plan),
+        branch_examples=plan[:5],
         coverage_page=coverage_page(rows, output),
         evidence=str(path),
         scope="GCC/gcovr 本次插桩运行，覆盖率不是正确率",
@@ -1068,6 +1071,62 @@ def cpp_mutation(root, files, options, output):
         reason="无有效变异、预算耗尽或执行错误" if incomplete else "",
         evidence=save(output, "cpp-mutation", records),
         scope="有限二元算子变异；每项重新构建，不能替代所有 C++ 故障类型或 Mull 全部算子",
+    )
+
+
+def branch_plan(rows):
+    """按行和未命中分支类型生成补测建议，不推断分支真假或可达性。
+
+    Args:
+        rows: 已合并模板实例且完成计数校验的覆盖率记录。
+    """
+    plans = []
+    for row in rows:
+        for line in row["lines"]:
+            if line.get("gcovr/noncode"):
+                continue
+            groups = {"unreached": [], "partial": [], "exception": []}
+            for index, branch in enumerate(line.get("branches", [])):
+                if branch["count"]:
+                    continue
+                kind = (
+                    "exception"
+                    if branch.get("throw") is True
+                    else "partial" if line.get("count") else "unreached"
+                )
+                groups[kind].append(index)
+            for kind, indices in groups.items():
+                if not indices:
+                    continue
+                action = {
+                    "unreached": "先构造能到达该行的前置状态，再断言输出和后续状态",
+                    "partial": "用边界值两侧的输入分别触发条件，逐项改变复合条件并核对输出",
+                    "exception": "核对编译器标注的异常路径，对可触发的异常验证资源释放与错误返回",
+                }[kind]
+                plans.append(
+                    dict(
+                        file=row["file"],
+                        line=line.get("line_number"),
+                        kind=kind,
+                        indices=indices,
+                        missing=len(indices),
+                        action=action,
+                    )
+                )
+    return sorted(plans, key=branch_priority)
+
+
+def branch_priority(plan):
+    """先列普通分支，再列异常分支，同级按缺口数量排序。
+
+    Args:
+        plan: 一行的一类补测建议。
+    """
+    return (
+        plan["kind"] == "exception",
+        -plan["missing"],
+        plan["file"],
+        plan["line"] or 0,
     )
 
 

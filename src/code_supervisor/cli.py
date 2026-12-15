@@ -279,6 +279,12 @@ def write_report(output, report):
             lines.append(f"  {scenario} 最慢恢复 {delay} 毫秒")
         if result.get("coverage_details"):
             details = result["coverage_details"]
+            if result.get("branch_plan"):
+                lines.append(f"  分支补测建议 {result['branch_plan']}")
+                for entry in result.get("branch_examples", []):
+                    lines.append(
+                        f"  {entry['file']}:{entry['line']} 缺 {entry['missing']} 个分支，{entry['action']}"
+                    )
             if result.get("coverage_page"):
                 lines.append(f"  逐行覆盖率 {result['coverage_page']}")
             lines.append(f"  行覆盖率 {result['coverage']:.2f}%")
