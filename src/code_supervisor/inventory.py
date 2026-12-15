@@ -113,6 +113,77 @@ def project_inventory(root, cfg, files, output):
     )
 
 
+def recommendations(report, states, configured):
+    """仅依据当前选择的源码和工程清单推荐未配置能力。
+
+    Args:
+        report: 当前工程报告。
+        states: 适用性和执行状态。
+        configured: 已配置规则与命令标识集合。
+    """
+    inventory = report["inventory"]
+    selected = set(report.get("files", {}).values())
+    candidates = []
+    if inventory.get("package_manifests"):
+        candidates.append(
+            ("ros2-packages", "发现 package.xml", "核实 ROS 2 包目录并配置 paths")
+        )
+        if selected & {"python", "cpp"}:
+            candidates.append(
+                (
+                    "ros2-callbacks",
+                    "ROS 包中可能存在回调",
+                    "核对回调入口和 guard_locks，C++ 可指定 compile_database",
+                )
+            )
+    if "python" in selected:
+        candidates.extend(
+            [
+                ("python-cleanup", "已选 Python 源码", "检查异常处理和资源清理"),
+                (
+                    "python-lock-order",
+                    "已选 Python 源码",
+                    "存在共享锁时在 locks 列出锁名",
+                ),
+            ]
+        )
+    if "cpp" in selected:
+        candidates.extend(
+            [
+                ("cpp-complexity", "已选 C/C++ 源码", "核对函数复杂度阈值"),
+                (
+                    "cpp-thread",
+                    "已选 C/C++ 源码",
+                    "有并发负载时配置 TSan 构建和测试命令",
+                ),
+            ]
+        )
+    if "javascript" in selected:
+        candidates.append(("eslint", "已选前端源码", "确认 ESLint 配置和项目依赖"))
+    if any(
+        gap["directory"] in {"vendor", "external", "third_party"}
+        for gap in inventory.get("scope_gaps", [])
+    ):
+        candidates.append(
+            (
+                "third-party",
+                "范围外目录可能包含第三方源码",
+                "确认归属后登记 directory 和 packages",
+            )
+        )
+    return [
+        dict(
+            check=name,
+            reason=reason,
+            action=action,
+            profile=REGISTRY[name][3],
+            requires_commands=REGISTRY[name][4],
+        )
+        for name, reason, action in candidates
+        if name not in configured and states.get(name) == "not-configured"
+    ]
+
+
 def completeness(cfg, report):
     """分开统计配置、结果、适用性与人工审查，不把未配置项作为通过。
 
@@ -178,6 +249,7 @@ def completeness(cfg, report):
         states=dict(sorted(states.items())),
         manual_review=manual,
         runtime_gaps=gaps,
+        recommendations=recommendations(report, states, configured),
     )
 
 
@@ -229,6 +301,13 @@ def summary_lines(report):
         names = [key for key, value in info["states"].items() if value == status]
         if names:
             lines.append(f"{label} {len(names)} 项  " + ", ".join(names))
+    for item in info.get("recommendations", []):
+        mode = item["profile"] + (
+            " --run-commands" if item["requires_commands"] else ""
+        )
+        lines.append(
+            f"建议核对 {item['check']} ({mode})  {item['reason']}，{item['action']}"
+        )
     for label, item in info.get("runtime_gaps", {}).items():
         target = item["check"]
         if item["option"]:

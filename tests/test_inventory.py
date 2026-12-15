@@ -401,3 +401,31 @@ def test_scope_groups(tmp_path, monkeypatch, capsys):
         dict(directory="other", language="python", count=1, example="other/x.py"),
     ]
     assert "范围外 'other'  cpp 2 个" in capsys.readouterr().out
+
+
+def test_recommendations(tmp_path, monkeypatch):
+    """仅推荐未配置且有证据支持的规则，范围外 C++ 不触发线程建议。
+
+    Args:
+        tmp_path: 工程目录。
+        monkeypatch: 命令行替换器。
+    """
+    (tmp_path / "app.py").write_text('"""入口。"""')
+    (tmp_path / "package.xml").touch()
+    (tmp_path / "external").mkdir()
+    (tmp_path / "external/lib.cpp").touch()
+    code, report = review(
+        tmp_path,
+        monkeypatch,
+        'version=1\nsource=["app.py"]\nchecks=["python-docs","python-cleanup"]',
+    )
+    assert code == 0
+    hints = {row["check"]: row for row in report["completeness"]["recommendations"]}
+    assert set(hints) == {
+        "ros2-packages",
+        "ros2-callbacks",
+        "python-lock-order",
+        "third-party",
+    }
+    assert hints["ros2-packages"]["profile"] == "full"
+    assert not hints["third-party"]["requires_commands"]
