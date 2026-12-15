@@ -331,3 +331,16 @@ source /opt/ros/jazzy/setup.bash
 ```
 
 临时发布节点向随机话题发送本轮唯一标识，接收节点的两个互斥回调组通过双线程执行器运行。只有两个回调收到正确消息、同时抵达屏障并记录两个不同线程时才通过。节点发现限制在本机。通过结果仅证明本次调度发生重叠，无法排除业务代码的数据竞争。探针不会连接 PLC。
+
+## 连续采样与重复恢复事件
+
+在 resource-monitor 中可指定 `max_sample_gap_ms`，整数毫秒，必须大于 `interval_ms`。报告记录最长观测间隔，包含启动至首次采样和末次采样至检测到退出的时间。间隔超限时证据不完整，检查返回错误。采样只能捕捉实际观测到的资源值。
+
+acceptance 和 stability 均可设置 `recovery_ms = { reconnect = 500 }` 及 `min_recoveries = { reconnect = 2 }`。下例仅展示报告中的 recovery 字段。原有单事件对象仍然有效。每个场景内各次事件须使用同一时间基准，故障开始时间递增且事件不重叠。逐次核对时限并汇总最慢恢复耗时，缺少记录时报告错误。
+
+```json
+{"recovery":{"reconnect":[
+  {"fault_ms":0,"detected_ms":10,"recovered_ms":160},
+  {"fault_ms":300,"detected_ms":330,"recovered_ms":750}
+]}}
+```

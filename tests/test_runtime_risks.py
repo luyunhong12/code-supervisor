@@ -735,3 +735,86 @@ Path("report.json").write_text(json.dumps(dict(checks=checks, metrics=dict(delay
     assert row["status"] == "error" and "reconnect" in row["reason"], row
     assert "第 2 轮" in row["reason"]
     assert list(tmp_path.rglob("round-1/acceptance.json"))
+
+
+@pytest.mark.parametrize("gap,status", [(50, "pass"), (51, "error")])
+def test_sample_gap(tmp_path, monkeypatch, gap, status):
+    """总时长足够但出现超限采样间隔时，不能当作完整观测。
+
+    Args:
+        tmp_path: 测试工程。
+        monkeypatch: 模拟采样边界。
+        gap: 实际最大采样间隔毫秒数。
+        status: 预期状态。
+    """
+    from code_supervisor import resources
+
+    def execute(*args, monitor, **kwargs):
+        """模拟一段存在采样间隙的记录。
+
+        Args:
+            args: 进程参数。
+            monitor: 监控器。
+            kwargs: 其余运行设置。
+        """
+        monitor.count = 10
+        monitor.duration = 1
+        monitor.max_gap_ms = gap
+        monitor.peaks = {"threads": 1}
+        return dict(status="pass")
+
+    monkeypatch.setattr(resources, "execute", execute)
+    row = measure(tmp_path, "pass", limits={"threads": 2}, max_sample_gap_ms=50)
+    assert row["status"] == status and row["max_sample_gap_ms"] == gap
+
+
+@pytest.mark.parametrize(
+    "events,expected",
+    [
+        ([(1, 2, 6), (9, 10, 12)], 5),
+        ([(1, 2, 6), (9, 10, 24)], 15),
+        ([(1, 2, 6)], None),
+        ([(1, 2, 6), (4, 5, 8)], None),
+        ([(1, 1, 1), (1, 1, 1)], None),
+        ([(1, 2, 6), (7, 9, 8)], None),
+    ],
+)
+def test_repeated_recoveries(events, expected):
+    """要求连续多次恢复证据，保留最慢值和超时事件序号。
+
+    Args:
+        events: 同一场景的故障、检测和恢复时间。
+        expected: 最慢耗时，空值表示证据错误。
+    """
+    from code_supervisor.acceptance import recovery_times
+    from code_supervisor.tasks import CheckError
+
+    records = [dict(fault_ms=a, detected_ms=b, recovered_ms=c) for a, b, c in events]
+    issues = []
+    args = (
+        dict(recovery={"network": records}),
+        {"network": 10},
+        issues,
+        {"network": 2},
+    )
+    if expected is None:
+        with pytest.raises(CheckError):
+            recovery_times(*args)
+    else:
+        assert recovery_times(*args) == {"network": expected}
+        assert len(issues) == int(expected > 10)
+        if issues:
+            assert "第 2 次" in issues[0]["message"]
+
+
+@pytest.mark.parametrize("counts", [{}, {"net": 0}, {"net": True}, {"other": 1}])
+def test_invalid_recovery_counts(counts):
+    """次数必须为正整数且绑定已声明时限的场景。
+
+    Args:
+        counts: 待检查次数。
+    """
+    with pytest.raises(ValueError, match="min_recoveries"):
+        validate_settings(
+            dict(acceptance=dict(recovery_ms={"net": 10}, min_recoveries=counts))
+        )

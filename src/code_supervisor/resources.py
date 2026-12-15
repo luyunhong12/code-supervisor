@@ -125,6 +125,7 @@ class Monitor:
         self.group = group
         self.count = 0
         self.duration = 0.0
+        self.max_gap_ms = 0.0
         self.peaks = {}
 
     def wait(self, proc, timeout):
@@ -156,7 +157,11 @@ class Monitor:
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired(proc.args, timeout)
                 try:
-                    return proc.wait(timeout=min(self.interval, remaining))
+                    result = proc.wait(timeout=min(self.interval, remaining))
+                    self.max_gap_ms = max(
+                        self.max_gap_ms, (time.monotonic() - previous) * 1000
+                    )
+                    return result
                 except subprocess.TimeoutExpired:
                     if remaining <= self.interval:
                         raise subprocess.TimeoutExpired(proc.args, timeout) from None
@@ -170,10 +175,15 @@ class Monitor:
                     # Linux 退出时可能先释放内存映射，再允许父进程回收。
                     grace = min(0.05, max(0, timeout - (time.monotonic() - start)))
                     try:
-                        return proc.wait(timeout=grace)
+                        result = proc.wait(timeout=grace)
+                        self.max_gap_ms = max(
+                            self.max_gap_ms, (time.monotonic() - previous) * 1000
+                        )
+                        return result
                     except subprocess.TimeoutExpired:
                         raise CheckError(f"进程资源采集失败：{exc}") from exc
                 now = time.monotonic()
+                self.max_gap_ms = max(self.max_gap_ms, (now - previous) * 1000)
                 values["cpu_percent"] = 100 * (cpu - last_cpu) / (now - previous)
                 previous, last_cpu = now, cpu
                 self.duration = now - start
@@ -250,6 +260,7 @@ def monitor(root, files, options, output):
         peaks=tracker.peaks,
         evidence=str(tracker.path),
         sampled_seconds=tracker.duration,
+        max_sample_gap_ms=tracker.max_gap_ms,
         scope=(
             "本轮进程组采样总量，RSS 可能重复计算共享页，CPU 以单核为 100%，不含已脱组或采样间隙内结束的进程"
             if group
@@ -259,6 +270,15 @@ def monitor(root, files, options, output):
     if result["status"] != "pass":
         result.setdefault("reason", f"命令退出码 {result.get('returncode')}")
         return result
+    if (
+        "max_sample_gap_ms" in options
+        and tracker.max_gap_ms > options["max_sample_gap_ms"]
+    ):
+        return dict(
+            result,
+            status="error",
+            reason=f"最大采样间隔 {tracker.max_gap_ms:.2f} 毫秒超过限制，观测不完整",
+        )
     if tracker.count < 2 or tracker.duration < options["min_seconds"]:
         return dict(result, status="error", reason="采样不足两次或未达到最短观测时长")
     if group and tracker.peaks["processes"] < options.get("min_processes", 1):

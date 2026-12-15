@@ -8,37 +8,53 @@ from .runtime_contracts import read_json
 from .tasks import CheckError, argv, run, save, snapshot
 
 
-def recovery_times(data, limits, issues):
+def recovery_times(data, limits, issues, minimums=None):
     """核对本轮故障、检测、恢复事件顺序并记录超时。
 
     Args:
         data: 项目生成的验收证据。
         limits: 场景名和恢复时限毫秒数。
         issues: 本轮问题列表。
+        minimums: 各场景每轮至少需要的恢复记录数。
     """
     durations = {}
     events = data.get("recovery", {})
     for scenario, limit in limits.items():
         event = events.get(scenario) if isinstance(events, dict) else None
-        if not isinstance(event, dict):
-            raise CheckError(f"缺少恢复场景 {scenario}")
-        times = [event.get(key) for key in ("fault_ms", "detected_ms", "recovered_ms")]
-        if (
-            any(type(t) not in {int, float} or not math.isfinite(t) for t in times)
-            or not 0 <= times[0] <= times[1] <= times[2]
-        ):
-            raise CheckError(f"{scenario} 故障、检测、恢复时间无效或顺序错误")
-        elapsed = times[2] - times[0]
-        durations[scenario] = elapsed
-        if elapsed > limit:
-            issues.append(
-                finding(
-                    "",
-                    1,
-                    "RECOVERY-TIMEOUT",
-                    f"{scenario} 恢复耗时 {elapsed} 毫秒超过 {limit}",
-                )
+        series = [event] if isinstance(event, dict) else event
+        required = (minimums or {}).get(scenario, 1)
+        if not isinstance(series, list) or len(series) < required:
+            raise CheckError(
+                f"缺少恢复场景 {scenario} 的完整记录，至少需要 {required} 次"
             )
+        previous = previous_start = -1
+        for index, sample in enumerate(series, 1):
+            if not isinstance(sample, dict):
+                raise CheckError(f"{scenario} 第 {index} 次恢复记录格式无效")
+            times = [
+                sample.get(key) for key in ("fault_ms", "detected_ms", "recovered_ms")
+            ]
+            if (
+                any(type(t) not in {int, float} or not math.isfinite(t) for t in times)
+                or not 0 <= times[0] <= times[1] <= times[2]
+                or times[0] < previous
+                or times[0] == previous_start
+            ):
+                raise CheckError(
+                    f"{scenario} 第 {index} 次故障、检测、恢复时间无效或顺序错误"
+                )
+            previous, previous_start = times[2], times[0]
+            elapsed = times[2] - times[0]
+            durations[scenario] = max(durations.get(scenario, 0), elapsed)
+            if elapsed > limit:
+                issues.append(
+                    finding(
+                        "",
+                        1,
+                        "RECOVERY-TIMEOUT",
+                        f"{scenario} 第 {index} 次恢复耗时 {elapsed} 毫秒超过 {limit}",
+                    )
+                )
     return durations
 
 
@@ -188,7 +204,9 @@ def acceptance(root, files, options, output):
                 finding("", 1, "PERFORMANCE", f"{name}={value} 低于 {lower[name]}")
             )
     issues.extend(ros_issues(data, options))
-    durations = recovery_times(data, options.get("recovery_ms", {}), issues)
+    durations = recovery_times(
+        data, options.get("recovery_ms", {}), issues, options.get("min_recoveries")
+    )
     if code and not issues:
         raise CheckError("验收命令失败但报告声称全部通过")
     return dict(

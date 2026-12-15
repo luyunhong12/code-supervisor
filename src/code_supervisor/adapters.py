@@ -84,6 +84,7 @@ OPTIONS = {
         "limits",
         "min_seconds",
         "interval_ms",
+        "max_sample_gap_ms",
         "growth_limits",
         "process_group",
         "min_processes",
@@ -99,9 +100,10 @@ OPTIONS = {
         "limits",
         "rounds",
         "minimums",
-        "recovery_ms",
         "ros_topics",
         "ros_states",
+        "recovery_ms",
+        "min_recoveries",
         "required_checks",
     },
     "ros2-packages": {"paths"},
@@ -165,6 +167,8 @@ OPTIONS = {
         "minimums",
         "ros_topics",
         "ros_states",
+        "recovery_ms",
+        "min_recoveries",
         "required_checks",
     },
 }
@@ -219,6 +223,15 @@ def validate_settings(settings):
                     )
                 ):
                     raise ValueError(f"{field} 必须为非空的非负有限数值映射")
+        if "min_recoveries" in options:
+            counts = options["min_recoveries"]
+            if (
+                not isinstance(counts, dict)
+                or not counts
+                or set(counts) - set(options.get("recovery_ms", {}))
+                or any(type(value) is not int or value < 1 for value in counts.values())
+            ):
+                raise ValueError("min_recoveries 需要已配置恢复时限的场景和正整数次数")
         if "required_checks" in options:
             required = options["required_checks"]
             if (
@@ -472,6 +485,10 @@ def validate_settings(settings):
                 raise ValueError(
                     "min_seconds 必须为正数，超时需覆盖最短时长和两个采样周期"
                 )
+            if "max_sample_gap_ms" in options:
+                gap = options["max_sample_gap_ms"]
+                if type(gap) is not int or gap <= interval:
+                    raise ValueError("max_sample_gap_ms 必须为大于采样周期的整数")
             growth = options.get("growth_limits", {})
             window = options.get("window_samples", 5)
             if (
