@@ -609,3 +609,53 @@ def test_cpp_duplicate_protocol(tmp_path, monkeypatch, sources, duplicates, expe
                     message="与 b.cc:7 存在克隆候选",
                 )
             ]
+
+
+@pytest.mark.parametrize(
+    "message,rule",
+    [
+        ("==17==ERROR: LeakSanitizer: detected memory leaks", "LSAN"),
+        ("ERROR: AddressSanitizer: heap-use-after-free", "ASAN"),
+        ("AddressSanitizer:DEADLYSIGNAL", "ASAN"),
+        ("a.cpp:24:8: runtime error: invalid value", "UBSAN"),
+        ("ASan runtime does not come first", "error"),
+        ("LeakSanitizer has encountered a fatal error", "error"),
+        ("runtime error: input rejected", ""),
+    ],
+)
+def test_child_sanitizer_output(tmp_path, monkeypatch, message, rule):
+    """父进程退出成功也不能掩盖 JUnit 中的运行时诊断。
+
+    Args:
+        tmp_path: 隔离工程。
+        monkeypatch: 进程替身。
+        message: 子进程标准输出。
+        rule: 应识别的规则或环境错误。
+    """
+    native_workspace(monkeypatch, tmp_path)
+    xml = f'<testsuite><testcase name="child"><system-out>{message}</system-out></testcase></testsuite>'
+    install_runner(monkeypatch, native, tmp_path, {"sanitizer-tests.xml": xml})
+    if rule == "error":
+        with pytest.raises(CheckError, match="运行环境"):
+            native.sanitizers(tmp_path, {}, {}, tmp_path)
+        return
+    result = native.sanitizers(tmp_path, {}, {}, tmp_path)
+    assert result["status"] == ("fail" if rule else "pass")
+    assert [item["rule"] for item in result["findings"]] == ([rule] if rule else [])
+
+
+def test_sanitizer_package_identity(tmp_path):
+    """不同包同名测试独立归因，一次测试重复摘要只报告一次。
+
+    Args:
+        tmp_path: 日志目录。
+    """
+    for package in ["alpha", "beta"]:
+        (tmp_path / f"sanitizer-tests-{package}.xml").write_text(
+            '<testsuite><testcase name="child"><system-err>ERROR: AddressSanitizer: fault\n'
+            "SUMMARY: AddressSanitizer: fault</system-err></testcase></testsuite>"
+        )
+    issues = list(native.sanitizer_issues(tmp_path, ["alpha", "beta"]))
+    assert len(issues) == 2
+    for package, issue in zip(["alpha", "beta"], issues):
+        assert package in issue["message"] and "child" in issue["message"]

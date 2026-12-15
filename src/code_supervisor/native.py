@@ -512,6 +512,39 @@ def cpp_coverage(root, files, options, output):
     )
 
 
+def sanitizer_issues(output, packages):
+    """扫描逐包 JUnit，包括父进程成功退出时 CTest 隐藏的子进程输出。
+
+    Args:
+        output: 本轮隔离测试的证据目录。
+        packages: 指定的 colcon 包名，空列表表示单个 CMake 工程。
+    """
+    patterns = {
+        "ASAN": r"(?:ERROR|SUMMARY): AddressSanitizer:|AddressSanitizer:DEADLYSIGNAL",
+        "LSAN": r"(?:ERROR|SUMMARY): LeakSanitizer:",
+        "UBSAN": r"(?:^.*:\d+(?::\d+)?: runtime error:|SUMMARY: UndefinedBehaviorSanitizer:)",
+    }
+    for package in packages or [""]:
+        label = "sanitizer-tests" + (f"-{package}" if package else "")
+        tree = ET.parse(output / (label + ".xml"))
+        for case in tree.findall(".//testcase"):
+            name = case.get("name", "?")
+            text = "\n".join(case.itertext())
+            if (
+                "LeakSanitizer has encountered a fatal error" in text
+                or "ASan runtime does not come first" in text
+            ):
+                raise CheckError(f"{label} / {name} 的内存检测运行环境不兼容")
+            for rule, pattern in patterns.items():
+                if re.search(pattern, text, re.MULTILINE):
+                    yield finding(
+                        "",
+                        1,
+                        rule,
+                        f"{label}.xml 的测试 {name} 报告 {rule} 诊断，请核对运行时日志",
+                    )
+
+
 def sanitizers(root, files, options, output):
     """分别构建地址/未定义行为或线程检查版本，并运行实际测试。
 
@@ -535,13 +568,11 @@ def sanitizers(root, files, options, output):
     code, log, count = test_project(
         work, build, options, output, "sanitizer-tests", True
     )
-    issues = (
-        []
-        if code == 0
-        else [finding("", 1, "SANITIZER", "运行时检查或测试失败，请查看日志")]
-    )
+    issues = list(sanitizer_issues(output, options.get("colcon_packages", [])))
+    if code and not issues:
+        issues.append(finding("", 1, "SANITIZER", "运行时检查或测试失败，请查看日志"))
     return dict(
-        status="pass" if code == 0 else "fail",
+        status="fail" if issues else "pass",
         findings=issues,
         tests=count,
         evidence=str(log),
