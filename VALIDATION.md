@@ -1,8 +1,18 @@
 # 当前验证状态：0.4.0
 
+## 2026 年 12 月 15 日验证
+
+本轮规则集 2026.12.10。第十三轮暂存快照的 full 和 mypy 通过，1242 个测试全部执行，0 跳过。四个独立示例的 deep 检查均返回 0，Python 9 项、C++ 9 项、契约 4 项、前端 9 项，共 31 项通过。各示例的输入快照一致。复现方法与其余验收范围见[工程检查说明](docs/project-review.md)和[分项进度](docs/development-progress.md)。
+
+本地已完成 Twine 严格检查、源码包重建和干净环境安装。已核验两个 wheel 和一个源码包的 SHA-256 清单。没有发布新版本。
+
+本地未执行仓库自身完整的 deep 变异测试。GitHub 上仍在执行或排队的检查、真实 ROS 系统测试和 PLC 实机验收均不计入本轮通过项。以下历史数据仅适用于当时的规则集。
+
+## 历史验证
+
 更新日期：2026-12-05（Asia/Shanghai）；规则集 2026.12.3。本轮 TypeScript 注释、TOML/INI 参数说明、动态依赖和业务契约检查已接入，正式目录的本地验证全部通过。
 
-## 验证结果
+### 验证结果
 
 | 检查 | 结果 |
 | --- | --- |
@@ -20,7 +30,7 @@
 | 发布验证 | wheel/sdist 构建、twine 严格检查、从源码包重建、源码树外干净安装、Python/JS/TypeScript/TOML 实际规则及失败退出码验证通过 |
 | 正式同步 | 同步前核对无并发修改，保留原文件备份；正式复验后全部扫描源码哈希与最终验证快照一致 |
 
-## 变异复核方式
+### 变异复核方式
 
 原有 22 个核心 Python 模块和维护脚本全部保留，另纳入 structured_docs.py、runtime_contracts.py，共 24 个目标。没有降低门槛、排除核心模块或添加例外。
 
@@ -32,14 +42,14 @@
 
 Shell 安装／发布流程经语法及实际执行验证；前端 .mjs 检查器经真实前端测试验证。Python 变异数量不表示这些非 Python 文件也执行了同一种变异分析。
 
-## 本次功能与边界
+### 本次功能与边界
 
 - [TypeScript 与配置注释](docs/typescript-standard.md)：支持 TS/TSX、Vue TypeScript、本地类型别名和继承；不能展开的外部成员和循环引用明确失败。原生类型不要求重复写 JSDoc 类型。
 - [动态依赖与业务契约](docs/runtime-contracts.md)：Node 内置采集实际 import/require/createRequire 解析边，复用模块分类及层边界规则；其他执行环境通过完整报告接口接入。业务条件由工具根据实际输出计算。
 - 动态检查只覆盖已执行场景；内置 Node 收集器不声称覆盖浏览器、子进程或 Worker。业务契约必须由项目明确填写，不自动推断未声明需求，也不证明全部业务正确。
 - 修复项目外报告目录的类型依赖和 Stryker 依赖解析；核心 CI 显式传递隔离测试所需的前端依赖目录，新契约示例接入前端 CI 并归档报告。
 
-## 证据
+### 证据
 
 - [完整候选最终汇总](.generated/expansion-0.4.0/summary.json)与[最终候选记录](.generated/expansion-0.4.0/mutator.json)。
 - [首次完整深度检查](.generated/expansion-0.4.0/initial-deep/summary.json)、[复核报告归档](.generated/expansion-0.4.0/vue-followup/)、[原始路径映射](.generated/expansion-0.4.0/archived-reports.json)。

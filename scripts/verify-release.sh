@@ -14,8 +14,9 @@ trap 'rm -rf "$release_work"' EXIT
 mkdir "$release_work/source"
 tar -xzf "$release_work"/dist/*.tar.gz -C "$release_work/source"
 "$release_python" -m build --wheel --outdir "$release_work/rebuilt" "$release_work"/source/*
-"$release_python" -m venv "$release_work/installed"
-"$release_work/installed/bin/python" -m pip install "$release_work"/rebuilt/*.whl
+# 由外层 pip 安装到干净环境，也适用于系统没有 ensurepip 的主机。
+"$release_python" -m venv --without-pip "$release_work/installed"
+"$release_python" -m pip --python "$release_work/installed/bin/python" install "$release_work"/rebuilt/*.whl
 export FRONTEND_NODE_MODULES="${FRONTEND_NODE_MODULES:-$release_root/examples/frontend-demo/node_modules}"
 cd "$release_work"
 unset PYTHONPATH
@@ -30,6 +31,16 @@ assert Path(code_supervisor.__file__).is_relative_to(Path(sys.prefix)), code_sup
 for name in ('frontend_docs.mjs', 'frontend_quality.mjs', 'typescript_docs.mjs', 'runtime_trace.mjs'):
     assert files('code_supervisor').joinpath(name).is_file(), name
 subprocess.run([sys.executable, '-m', 'code_supervisor.cli', '--version'], check=True)
+for name in ("call_index", "cleanup", "config_contracts", "cpp_flow", "detect",
+             "lifecycle", "lock_order", "resources", "ros_callbacks", "translation",
+             "trends", "vendor_audit"):
+    assert files("code_supervisor").joinpath(name + ".py").is_file(), name
+draft = Path("draft").resolve()
+draft.mkdir()
+(draft / "app.py").write_text("raise RuntimeError('must not run')\n")
+subprocess.run([sys.executable, "-m", "code_supervisor.cli", "init", str(draft), "--detect"], check=True)
+assert "python-docs" in (draft / "supervisor.toml").read_text()
+subprocess.run([sys.executable, "-m", "code_supervisor.cli", "vendor-hash", str(draft)], check=True)
 project = Path('smoke').resolve()
 project.mkdir()
 (project / 'bad.py').write_text('def undocumented(value):\n    return value\n')
