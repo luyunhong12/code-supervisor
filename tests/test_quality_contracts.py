@@ -215,6 +215,10 @@ def test_mutator_classification_and_restoration(
         """
         assert path.read_bytes() == original.replace(b"+", b"-")
         assert kwargs == {"finding_codes": [1]}
+        if status == "error":
+            return dict(
+                status=status, reason="超过 1 秒", seconds=1.01, log=str(args[2])
+            )
         return dict(status=status)
 
     monkeypatch.setattr(quality, "measure", measure)
@@ -229,6 +233,13 @@ def test_mutator_classification_and_restoration(
     assert result["status"] == expected
     records = json.loads((tmp_path / "mutator.json").read_text())
     assert [row["outcome"] for row in records] == outcomes
+    assert result["completed"] == sum(v in {"killed", "survived"} for v in outcomes)
+    assert result["budget"] == budget
+    if status == "error":
+        assert records[0]["reason"] == "超过 1 秒"
+        assert records[0]["seconds"] == 1.01 and records[0]["log"].endswith(
+            "mutant-0.log"
+        )
     assert path.read_bytes() == original
     assert result["executed"] == sum(
         value in {"killed", "survived", "error"} for value in outcomes

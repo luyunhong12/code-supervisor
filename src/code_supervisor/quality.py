@@ -274,6 +274,9 @@ def mutator(root, files, options, output):
                             "fail": "killed",
                             "error": "error",
                         }[result["status"]]
+                        for key in ("log", "seconds", "returncode", "reason"):
+                            if key in result:
+                                record[key] = result[key]
                         executed += 1
                     finally:
                         path.write_bytes(original)
@@ -291,6 +294,8 @@ def mutator(root, files, options, output):
         status="error" if incomplete else "fail" if issues else "pass",
         findings=issues,
         executed=executed,
+        budget=budget,
+        completed=sum(r["outcome"] in {"killed", "survived"} for r in outcomes),
         evidence=save(output, "mutator", outcomes),
         reason="无已执行变异或仍有预算/执行错误" if incomplete else "",
         scope="原版 mutator 位置和替换规则；独立执行器采用更严格超时/错误分类，等价变异需审查",

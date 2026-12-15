@@ -215,6 +215,8 @@ def test_complexity_threshold(tmp_path, threshold, expected):
         (1, 0, 10, False, "error"),
         (2, 0, 10, False, "error"),
         (0, 8, 1, False, "error"),
+        (1, 0, 1, False, "error"),
+        (0, 8, 1, True, "error"),
         (0, 8, 10, True, "error"),
     ],
 )
@@ -269,6 +271,7 @@ def test_cpp_mutation_classification_and_restore(
         else "invalid" if compile_code else "survived" if test_code == 0 else "killed"
     )
     assert rows[0]["outcome"] == expected_outcome
+    assert result["attempted"] == min(2, budget)
     if budget == 1:
         assert rows[1]["outcome"] == "budget-exhausted"
     if expected == "pass":
@@ -342,3 +345,16 @@ def test_multi_package_mutant(tmp_path, monkeypatch, count, expected):
     assert result["status"] == expected
     assert "x+1" in source.read_text()
     assert source.read_bytes() == (out / "workspace/src/a.cc").read_bytes()
+
+
+def test_ctest_timeout_is_not_a_kill(tmp_path, monkeypatch):
+    """CTest 返回 8 且用例超时时不能计入有效变异。
+
+    Args:
+        tmp_path: 模拟的构建目录。
+        monkeypatch: 替换工具调用。
+    """
+    xml = '<testsuite tests="1" failures="1"><testcase status="fail"><failure message="Timeout"/></testcase></testsuite>'
+    install_runner(monkeypatch, native, tmp_path, {"mutant.xml": xml}, 8)
+    with pytest.raises(CheckError, match="超时"):
+        native.test_project(tmp_path, tmp_path, {}, tmp_path, "mutant", True)

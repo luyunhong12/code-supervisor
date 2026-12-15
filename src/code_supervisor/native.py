@@ -290,6 +290,10 @@ def test_project(work, build, options, output, label, accept_failure=False):
     junit_result(junit, result)
     if result["status"] == "error":
         raise CheckError(f"CTest {result['reason']}")
+    if code:
+        for failure in ET.parse(junit).iter("failure"):
+            if failure.get("message", "").strip().lower() == "timeout":
+                raise CheckError(f"CTest 用例超时，不能判为测试检出问题：{junit}")
     text = log.read_text(errors="replace")
     if (
         "unexpected memory mapping" in text
@@ -747,7 +751,7 @@ def cpp_mutation(root, files, options, output):
     work, build = prepare(root, options, output)
     _, _, baseline_count = test_project(work, build, options, output, "baseline")
     records = []
-    executed = 0
+    executed = attempted = 0
     for name in names:
         path = work / name
         if not path.is_file():
@@ -755,9 +759,10 @@ def cpp_mutation(root, files, options, output):
         original = path.read_bytes()
         for site in mutation_sites(original):
             record = dict(site, file=name)
-            if executed >= options.get("max_mutants", 30):
+            if attempted >= options.get("max_mutants", 30):
                 record["outcome"] = "budget-exhausted"
             else:
+                attempted += 1
                 path.write_bytes(
                     original[: site["start"]]
                     + site["replacement"].encode()
@@ -825,6 +830,9 @@ def cpp_mutation(root, files, options, output):
         status="error" if incomplete else "fail" if issues else "pass",
         findings=issues,
         executed=executed,
+        attempted=attempted,
+        budget=options.get("max_mutants", 30),
+        reason="无有效变异、预算耗尽或执行错误" if incomplete else "",
         evidence=save(output, "cpp-mutation", records),
         scope="有限二元算子变异；每项重新构建，不能替代所有 C++ 故障类型或 Mull 全部算子",
     )
