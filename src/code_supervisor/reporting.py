@@ -342,6 +342,11 @@ def risk_list(report):
         "LOCK-CYCLE",
         "RESOURCE-LIMIT",
         "RESOURCE-GROWTH",
+        "RESOURCE-DRIFT",
+        "TSAN",
+        "ASAN",
+        "LSAN",
+        "UBSAN",
         "RECOVERY-TIMEOUT",
         "ROS-BLOCKING",
     }
@@ -411,3 +416,92 @@ def risk_order(item):
         item.get("file") or "",
         item.get("line") or 0,
     )
+
+
+def project_risk(report):
+    """按本次实际结果划分检查状态，门禁例外仍保留原始失败。
+
+    Args:
+        report: 已生成逐条风险的工程报告。
+    """
+    groups = {
+        name: []
+        for name in (
+            "passed",
+            "failed",
+            "errors",
+            "blocked",
+            "deferred",
+            "inapplicable",
+        )
+    }
+    labels = {
+        "pass": "passed",
+        "fail": "failed",
+        "error": "errors",
+        "not-applicable": "inapplicable",
+    }
+    exceptions = []
+    for row in report["results"]:
+        status = row["status"]
+        group = labels.get(
+            status, "blocked" if row.get("selected", True) else "deferred"
+        )
+        groups[group].append(row["id"])
+        if row.get("gate_status") == "pass" and status == "fail":
+            exceptions.append(row["id"])
+    info = report.get("completeness", {})
+    inventory = report.get("inventory", {})
+    return dict(
+        checks=groups,
+        accepted_failures=exceptions,
+        priorities=dict(Counter(item["priority"] for item in report["risks"])),
+        candidates=sorted(
+            name
+            for name, state in info.get("states", {}).items()
+            if state == "not-configured"
+        ),
+        outside_source=len(inventory.get("outside_source", [])),
+        excluded_entries=len(inventory.get("excluded", [])),
+        unclassified=len(inventory.get("unclassified", [])),
+        manual=sum(item["priority"] == "P3" for item in report["risks"]),
+    )
+
+
+def risk_overview(report):
+    """生成人工复查清单，区分执行阻断、模式外项目和未配置候选。
+
+    Args:
+        report: 含本轮综合风险分类和逐条证据的报告。
+    """
+    risk = report["project_risk"]
+    lines = [
+        "项目风险概览",
+        f"范围外源码 {risk['outside_source']}，排除条目 {risk['excluded_entries']}，未分类文件 {risk['unclassified']}，待人工复核 {risk['manual']} 条",
+    ]
+    for group, label in (
+        ("errors", "执行错误"),
+        ("blocked", "应执行但未执行"),
+        ("failed", "检查发现问题"),
+        ("deferred", "本模式未选择"),
+        ("inapplicable", "不适用"),
+        ("passed", "执行通过"),
+    ):
+        names = risk["checks"][group]
+        lines.append(
+            f"{label} {len(names)} 项" + ("  " + ", ".join(names) if names else "")
+        )
+    if risk["accepted_failures"]:
+        lines.append("其中门禁例外已接受  " + ", ".join(risk["accepted_failures"]))
+    counts = risk["priorities"]
+    lines.append(
+        "风险条数  "
+        + "  ".join(
+            f"{level} {counts.get(level,0)}" for level in ("P0", "P1", "P2", "P3")
+        )
+    )
+    if risk["candidates"]:
+        lines.append(
+            f"另有 {len(risk['candidates'])} 项候选能力待确认适用性，未计为通过。"
+        )
+    return lines

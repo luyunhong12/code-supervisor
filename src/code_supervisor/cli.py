@@ -27,7 +27,14 @@ from .checks import black_check, python_docs, ruff_check
 from .config import PROFILE_ORDER, profile_selected, discover, load
 from .cpp import cpp_docs
 from .process import execute, junit_result
-from .reporting import compare_reports, doctor, sarif, risk_list
+from .reporting import (
+    compare_reports,
+    doctor,
+    sarif,
+    risk_list,
+    project_risk,
+    risk_overview,
+)
 
 TEMPLATE = """version = 1
 name = "my-project"
@@ -208,6 +215,7 @@ def write_report(output, report):
         report: 包含检查结果、范围和运行元信息的报告映射。
     """
     report["risks"] = risk_list(report)
+    report["project_risk"] = project_risk(report)
     (output / "report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -221,6 +229,7 @@ def write_report(output, report):
         "通过仅指本次已执行的规则子集，不是完整 Google/Doxygen 或业务正确性认证。",
         "",
     ]
+    lines.extend(risk_overview(report))
     if "completeness" in report:
         lines.extend(summary_lines(report))
         for item in report["completeness"]["manual_review"]:
@@ -238,6 +247,7 @@ def write_report(output, report):
             lines.append(
                 f"  {risk['priority']} {risk['check']} {location} [{risk['rule']}] {risk['message']}"
             )
+    (output / "risk-summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     for result in report["results"]:
         lines.append(f"{result['id']}：{LABELS[result['status']]}")
         if "seconds" in result:
@@ -255,7 +265,13 @@ def write_report(output, report):
             )
             for metric, peak in result["peaks"].items():
                 lines.append(f"  {metric} 峰值 {peak:.3f}")
+            if "thread_span_seconds" in result:
+                lines.append(
+                    f"  连续线程达标跨度 {result['thread_span_seconds']:.3f} 秒"
+                )
             for metric, detail in result.get("growth", {}).items():
+                if "drift" in detail:
+                    lines.append(f"  {metric} 首尾窗口增量 {detail['drift']:.3f}")
                 lines.append(f"  {metric} 最大持续增量 {detail['increase']:.3f}")
         for scenario, delay in result.get("recovery_ms", {}).items():
             lines.append(f"  {scenario} 最慢恢复 {delay} 毫秒")

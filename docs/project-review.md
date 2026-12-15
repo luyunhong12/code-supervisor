@@ -344,3 +344,12 @@ acceptance 和 stability 均可设置 `recovery_ms = { reconnect = 500 }` 及 `m
   {"fault_ms":300,"detected_ms":330,"recovered_ms":750}
 ]}}
 ```
+
+## 先读项目风险概览
+
+每次检查都在当次报告目录生成 `risk-summary.txt`。其中的执行通过、检查发现问题、执行错误、应执行但未执行、本模式未选择和不适用分别统计。原始失败即使有已接受的门禁例外也会保留。需要自动汇总时读取 `report.json` 的 `project_risk` 和逐条 `risks`。
+
+1. 优先补齐 P0 执行证据，再核对 P1 运行时诊断和 P2 常规问题。P3 需要人工复核。
+2. 用 `inventory.scope_gaps` 核对遗漏目录、语言和示例文件，另查 `excluded` 和 `unclassified`。确认归属后修改项目的 `source` 并用 `--strict-scope` 复查。严格模式也会阻断已配置但未执行的检查。
+3. 按 `completeness.recommendations` 的依据核对候选能力。先确定项目适用性和依赖，再决定是否修改配置。未配置的候选项不会自动执行。
+4. 资源监控可设 `drift_limits` 比较首尾窗口，单位沿用峰值指标。主进程需要持续多线程负载时，同时指定 `min_threads`、`min_thread_seconds` 和 `max_sample_gap_ms`。采样不能代替线程竞争检测。

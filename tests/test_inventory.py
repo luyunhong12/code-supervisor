@@ -429,3 +429,57 @@ def test_recommendations(tmp_path, monkeypatch):
     }
     assert hints["ros2-packages"]["profile"] == "full"
     assert not hints["third-party"]["requires_commands"]
+
+
+def test_project_risk_groups(tmp_path):
+    """执行问题、未选模式、例外和待核对项分别保留。
+
+    Args:
+        tmp_path: 测试报告目录。
+    """
+    report = dict(
+        root=str(tmp_path),
+        version="test",
+        profile="quick",
+        files={},
+        exit_code=2,
+        results=[
+            dict(id="format", status="pass"),
+            dict(id="tests", status="not-run", selected=True),
+            dict(id="deep", status="not-run", selected=False),
+            dict(id="build", status="error"),
+            dict(
+                id="old",
+                status="fail",
+                gate_status="pass",
+                findings=[
+                    dict(
+                        file="a.py",
+                        line=2,
+                        message="已登记",
+                        rule="X",
+                        exception=dict(reason="已核实"),
+                    )
+                ],
+            ),
+            dict(
+                id="race",
+                status="fail",
+                findings=[dict(file="a.cpp", line=2, message="并发写入", rule="TSAN")],
+            ),
+        ],
+    )
+    cli.write_report(tmp_path, report)
+    risk = json.loads((tmp_path / "report.json").read_text())["project_risk"]
+    assert risk["checks"] == dict(
+        passed=["format"],
+        failed=["old", "race"],
+        errors=["build"],
+        blocked=["tests"],
+        deferred=["deep"],
+        inapplicable=[],
+    )
+    assert risk["priorities"] == {"P0": 2, "P1": 1, "P3": 1}
+    assert risk["manual"] == 1 and risk["accepted_failures"] == ["old"]
+    summary = (tmp_path / "risk-summary.txt").read_text()
+    assert "应执行但未执行 1 项  tests" in summary and "并发写入" in summary
