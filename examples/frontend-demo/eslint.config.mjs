@@ -1,3 +1,4 @@
+/** @file 对 Vue、React 和 JavaScript 示例统一执行代码检查。 */
 import js from '@eslint/js';
 import globals from 'globals';
 import vue from 'eslint-plugin-vue';

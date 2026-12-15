@@ -1,3 +1,4 @@
+/** @file 读取本轮库存请求，写入带场景标识和运行编号的扣减结果。 */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { remaining } from '../src/stock.ts';
 const request = JSON.parse(readFileSync(process.argv[2], 'utf8'));

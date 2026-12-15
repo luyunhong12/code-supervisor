@@ -24,7 +24,9 @@ jobs:
       - run: .venv/bin/python -m pytest -q -p no:cacheprovider tests/test_frontend.py tests/test_frontend_docs.py tests/test_frontend_quality.py tests/test_architecture.py tests/test_onboarding.py tests/test_exceptions.py tests/test_policy_compare.py tests/test_remediation_contracts.py tests/test_remediation_tools.py tests/test_typescript_docs.py tests/test_structured_docs.py tests/test_runtime_contracts.py
       - run: ln -s ../../node_modules examples/contracts-demo/node_modules
       - run: .venv/bin/supervisor check examples/contracts-demo --profile deep --run-commands
+      - run: .venv/bin/supervisor check examples/contracts-demo --config examples/frontend-static.toml --profile full --strict-scope --run-commands
       - run: .venv/bin/supervisor check examples/frontend-demo --profile deep --run-commands
+      - run: .venv/bin/supervisor check examples/frontend-demo --config examples/frontend-static.toml --profile full --strict-scope --run-commands
       - uses: actions/upload-artifact@v4
         if: always()
         with:

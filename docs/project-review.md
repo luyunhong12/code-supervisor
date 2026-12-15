@@ -317,6 +317,6 @@ cpp-coverage 完成后在本轮 cpp-coverage/coverage.html 中列出各文件的
 
 ## 多项目检查与分发包验证
 
-安装全套开发依赖后执行 `bash scripts/verify-examples.sh`。脚本复制四个示例到临时目录，复用本仓库安装的工具和前端依赖，分别运行 deep。任一示例返回非零时脚本失败，其余示例仍会运行。各项目日志、独立报告和 results.tsv 保存在 .generated/examples 下的本次目录。前端依赖审计需要网络。
+安装全套开发依赖后执行 `bash scripts/verify-examples.sh`。脚本复制四个示例到临时目录，复用本仓库安装的工具和前端依赖，分别运行 deep。Python 与 C++ 示例同时启用严格范围检查。契约与前端示例另用 `examples/frontend-static.toml` 对整个示例目录执行文档、复杂度和严格范围检查，包含测试及可识别的脚本配置。应用覆盖率和变异测试仍以业务源码为目标。results.tsv 中以 -static 结尾的两行对应补充检查。任一示例返回非零时脚本失败，其余示例仍会运行。各项目日志、独立报告和 results.tsv 保存在 .generated/examples 下的本次目录。前端依赖审计需要网络。
 
 安装 release 依赖后执行 `bash scripts/verify-release.sh`。可通过环境变量 PYTHON 指定外层解释器，需要支持 --python 参数的 pip。脚本构建源码包和 wheel，使用 Twine 严格检查，从源码包重建 wheel，在工程外新建不继承系统包的环境并安装。检查轮内模块、初始化、目录摘要和 Python、前端、TOML 规则。产物及 SHA256SUMS 默认保存在 .generated/release。脚本不执行外部发布。

@@ -14,7 +14,14 @@ describe('component contracts', () => {
   });
   it('renders Vue props and emits confirmation', async () => {
     const warnings = [];
-    const wrapper = mount(WelcomePanel, { props: { name: '测试者' }, global: { config: { warnHandler: (message) => warnings.push(message) } } });
+    /**
+     * 收集渲染过程的警告，供测试确认组件没有异常。
+     * @param {string} message Vue 报告的警告文本。
+     */
+    function collectWarning(message) {
+      warnings.push(message);
+    }
+    const wrapper = mount(WelcomePanel, { props: { name: '测试者' }, global: { config: { warnHandler: collectWarning } } });
     expect(wrapper.text()).toBe('Hello 测试者');
     await wrapper.get('button').trigger('click');
     expect(wrapper.emitted('confirm')).toEqual([[]]);
@@ -23,7 +30,11 @@ describe('component contracts', () => {
   });
   it('keeps native DOM events separate from component confirmation', async () => {
     let confirmations = 0;
-    const wrapper = mount(WelcomePanel, { props: { onConfirm: () => { confirmations += 1; } } });
+    /** 统计组件主动发出的确认事件次数。 */
+    function countConfirmation() {
+      confirmations += 1;
+    }
+    const wrapper = mount(WelcomePanel, { props: { onConfirm: countConfirmation } });
     await wrapper.get('button').trigger('confirm');
     expect(confirmations).toBe(0);
     await wrapper.get('button').trigger('click');

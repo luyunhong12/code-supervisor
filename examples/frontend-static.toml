@@ -1,0 +1,4 @@
+version = 1
+name = "example-static"
+source = ["."]
+checks = ["frontend-docs", "js-complexity"]
