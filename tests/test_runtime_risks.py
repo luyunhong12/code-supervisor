@@ -446,3 +446,44 @@ def test_group_policy(tmp_path, settings):
     """
     with pytest.raises(ValueError):
         measure(tmp_path, "pass", **settings)
+
+
+@pytest.mark.parametrize("exits", [True, False])
+def test_child_memory_disappears(monkeypatch, exits):
+    """释放地址空间后延迟退出可以复核，存活子进程缺失指标仍须报错。
+
+    Args:
+        monkeypatch: 模拟进程采样。
+        exits: 原进程身份是否在再次核对时消失。
+    """
+    from code_supervisor import resources
+
+    snapshots = iter([[(1, 10), (2, 20)], [(2, 20)], [(2, 21)] if exits else [(2, 20)]])
+
+    def read(pid):
+        """返回主进程采样，模拟子进程已释放内存。
+
+        Args:
+            pid: 模拟进程号。
+        """
+        if pid == 2:
+            raise KeyError("VmRSS")
+        return 1, dict(rss_mib=4, threads=1, open_fds=3)
+
+    def members(leader):
+        """依次提供模拟的进程身份快照。
+
+        Args:
+            leader: 受监测的进程组长编号。
+        """
+        assert leader == 1
+        return next(snapshots, [(2, 20)])
+
+    monkeypatch.setattr(resources, "read_sample", read)
+    monkeypatch.setattr(resources, "group_members", members)
+    if exits:
+        current, _, totals, _ = resources.group_sample(1, {})
+        assert current == {(1, 10): 1} and totals["processes"] == 1
+    else:
+        with pytest.raises(resources.CheckError, match="VmRSS"):
+            resources.group_sample(1, {})

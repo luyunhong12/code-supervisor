@@ -60,6 +60,22 @@ def group_members(leader):
             continue
 
 
+def member_exited(leader, pid, birth):
+    """允许子进程释放内存映射后短暂保留进程表项，仅确认原身份离组才忽略。
+
+    Args:
+        leader: 受监测进程组编号。
+        pid: 读取失败的子进程。
+        birth: 首次枚举时的启动时钟值。
+    """
+    for delay in (0, 0.002, 0.008, 0.02):
+        if delay:
+            time.sleep(delay)
+        if (pid, birth) not in group_members(leader):
+            return True
+    return False
+
+
 def group_sample(leader, previous):
     """聚合同一进程组内的资源，按进程身份累计非负 CPU 增量。
 
@@ -74,9 +90,11 @@ def group_sample(leader, previous):
     for pid, birth in group_members(leader):
         try:
             cpu, values = read_sample(pid)
-        except (FileNotFoundError, ProcessLookupError, KeyError):
-            if pid == leader or (pid, birth) in group_members(leader):
+        except (FileNotFoundError, ProcessLookupError, KeyError) as exc:
+            if pid == leader:
                 raise
+            if not member_exited(leader, pid, birth):
+                raise CheckError(f"子进程 {pid} 资源采集失败：{exc}") from exc
             continue
         key = (pid, birth)
         current[key] = cpu

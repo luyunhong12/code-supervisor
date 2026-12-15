@@ -431,3 +431,48 @@ def test_partial_parse(tmp_path):
     assert row["status"] == "error"
     assert row["unparsed_files"] == ["bad.cpp", "bad.py"]
     assert row["findings"][0]["rule"] == "ROS-BLOCKING"
+
+
+@pytest.mark.parametrize("result", ["const Value &", "Value &&", "Value & /* ref */"])
+@pytest.mark.parametrize("field", ["Reader &reader", "Reader reader"])
+def test_reference_chain(tmp_path, result, field):
+    """跨文件展开引用字段和引用返回值的调用并定位等待点。
+
+    Args:
+        tmp_path: 临时项目根目录。
+        result: 成员函数的返回声明。
+        field: 读取器字段。
+    """
+    row = review(
+        tmp_path,
+        {
+            "node.hpp": "namespace app { class N { Worker *worker; void start(){create_wall_timer(d,[this](){worker->map();});} }; }",
+            "worker.hpp": f"namespace app {{ struct Worker {{ {field}; {result} map() {{return reader.map();}} }}; }}",
+            "reader.cpp": f"namespace app {{ {result} Reader::map() {{future.wait(); return get();}} }}",
+        },
+    )
+    assert row["status"] == "fail", row
+    (issue,) = row["findings"]
+    assert [site["file"] for site in issue["call_chain"]] == [
+        "node.hpp",
+        "worker.hpp",
+        "reader.cpp",
+    ]
+    assert row["calls"]["resolved"] == 2
+
+
+def test_reference_overload(tmp_path):
+    """引用返回的重载也参与歧义判定，不能随意选择同名实现。
+
+    Args:
+        tmp_path: 临时目录。
+    """
+    row = review(
+        tmp_path,
+        {
+            "node.cpp": "void start(){create_wall_timer(d,[](){read(1);});}",
+            "a.cpp": "int &read(int i){return value;}",
+            "b.cpp": "int read(double i){future.wait(); return 0;}",
+        },
+    )
+    assert row["calls"] == dict(resolved=0, unresolved=1, blocking=0)

@@ -21,6 +21,20 @@ def cpp_scope(node):
     return "::".join(reversed(parts))
 
 
+def inner_declarator(node):
+    """读取指针或引用包裹的声明，引用子节点可能没有字段名。
+
+    Args:
+        node: 外层声明节点。
+    """
+    child = node.child_by_field_name("declarator")
+    if child is None and node.type == "reference_declarator":
+        items = [part for part in node.named_children if part.type != "comment"]
+        if len(items) == 1:
+            return items[0]
+    return child
+
+
 def cpp_name(node):
     """解开指针和引用声明，获取函数名称。
 
@@ -29,7 +43,7 @@ def cpp_name(node):
     """
     decl = node.child_by_field_name("declarator")
     while decl and decl.type != "function_declarator":
-        decl = decl.child_by_field_name("declarator")
+        decl = inner_declarator(decl)
     if decl:
         name = decl.child_by_field_name("declarator")
         if name:
@@ -66,7 +80,7 @@ def member_types(node):
         value = pointer[1]
     for decl in node.children_by_field_name("declarator"):
         while decl and decl.type in {"pointer_declarator", "reference_declarator"}:
-            decl = decl.child_by_field_name("declarator")
+            decl = inner_declarator(decl)
         if decl and decl.type == "field_identifier":
             yield (cpp_scope(node), decl.text.decode()), value
 
