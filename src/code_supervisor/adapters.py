@@ -2,6 +2,7 @@
 
 import importlib
 import math
+import re
 import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
@@ -60,6 +61,7 @@ REGISTRY = {
 }
 COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
+MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
     "ros2-parameters": {"source", "config", "node", "function"},
     "stability": {"inputs", "argv", "report", "limits", "rounds"},
@@ -106,11 +108,11 @@ OPTIONS = {
     "dryer": {"threshold", "min_lines", "min_nodes"},
     "mutator": {"inputs", "pytest_args", "max_mutants", "mutant_timeout"},
     "doxygen": {"executable"},
-    "cpp-build": NATIVE,
-    "clang-tidy": NATIVE,
-    "cpp-coverage": NATIVE | {"minimum"},
-    "cpp-sanitizers": NATIVE | {"kind"},
-    "cpp-thread": NATIVE,
+    "cpp-build": MULTI_PACKAGE,
+    "clang-tidy": MULTI_PACKAGE,
+    "cpp-coverage": MULTI_PACKAGE | {"minimum"},
+    "cpp-sanitizers": MULTI_PACKAGE | {"kind"},
+    "cpp-thread": MULTI_PACKAGE,
     "cpp-complexity": {"threshold"},
     "cpp-duplicates": {"min_lines", "min_tokens"},
     "cpp-mutation": NATIVE | {"max_mutants"},
@@ -138,6 +140,24 @@ def validate_settings(settings):
             or not 2 <= options.get("rounds", 3) <= 1000
         ):
             raise ValueError("stability.rounds 必须为 2 至 1000 的整数")
+        if "colcon_packages" in options:
+            packages = options["colcon_packages"]
+            if (
+                not isinstance(packages, list)
+                or not packages
+                or not all(
+                    isinstance(package, str)
+                    and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", package)
+                    for package in packages
+                )
+                or len(packages) != len(set(packages))
+            ):
+                raise ValueError("colcon_packages 需要非空且不重复的包名列表")
+            if isinstance(options.get("configure_args"), list) and any(
+                not isinstance(arg, str) or not arg.startswith("-D")
+                for arg in options["configure_args"]
+            ):
+                raise ValueError("colcon 模式只接受 -D 开头的 CMake 变量")
         if name == "ros2-parameters":
             for key in ("source", "config", "node", "function"):
                 value = options.get(

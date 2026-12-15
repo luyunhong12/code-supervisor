@@ -104,6 +104,62 @@ def compilation_path(entry, work):
     return (compilation_directory(entry, work) / entry["file"]).resolve()
 
 
+def colcon_build(work, source, options, output, arguments):
+    """在新工作空间构建目标包和依赖，保留每个编译变体及其工作目录。
+
+    Args:
+        work: 隔离工作空间。
+        source: colcon 发现包的根目录。
+        options: 目标包、并发数和超时设置。
+        output: 当前检查的证据目录。
+        arguments: 统一的 CMake 参数。
+    """
+    packages = options["colcon_packages"]
+    build = work / "build"
+    if not source.is_dir() or build.exists() or (work / "install").exists():
+        raise CheckError("colcon 源码目录无效或已有构建产物")
+    command = [
+        tool("colcon"),
+        "build",
+        "--base-paths",
+        str(source),
+        "--packages-up-to",
+        *packages,
+        "--parallel-workers",
+        str(options.get("jobs", 2)),
+        "--cmake-args",
+        "-DBUILD_TESTING=ON",
+        *arguments,
+    ]
+    run(command, work, output, "colcon-build", options.get("timeout", 180))
+    combined = []
+    for package in packages:
+        database = build / package / "compile_commands.json"
+        if (
+            database.is_symlink()
+            or not database.is_file()
+            or database.resolve().parent != build / package
+        ):
+            raise CheckError(f"{package} 缺少本轮编译数据库")
+        entries = json.loads(database.read_text())
+        if not isinstance(entries, list) or not entries:
+            raise CheckError(f"{package} 编译数据库为空")
+        for entry in entries:
+            if (
+                not isinstance(entry, dict)
+                or not entry.get("file")
+                or not entry.get("directory")
+                or not (entry.get("command") or entry.get("arguments"))
+            ):
+                raise CheckError(f"{package} 编译数据库条目不完整")
+            directory = (database.parent / entry["directory"]).resolve()
+            if not directory.is_relative_to(work) or not directory.is_dir():
+                raise CheckError(f"{package} 编译工作目录无效或越界")
+            combined.append(dict(entry, directory=str(directory)))
+    save(output, "compile_commands", combined)
+    return build
+
+
 def prepare(root, options, output, flags=""):
     """在隔离副本中配置并构建 CMake 工程，不使用旧二进制。
 
@@ -114,16 +170,11 @@ def prepare(root, options, output, flags=""):
         flags: 额外的编译与链接参数字符串，用于覆盖率或运行时检测。
     """
     work = snapshot(root, output, options)
-    source = work / options.get("cmake_source", ".")
+    packages = options.get("colcon_packages")
+    source = work / options.get("cmake_source", "src" if packages else ".")
     if not source.resolve().is_relative_to(work):
         raise CheckError("cmake_source 越界")
-    build = work / ".build"
     command = [
-        tool("cmake"),
-        "-S",
-        str(source),
-        "-B",
-        str(build),
         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
         "-DCMAKE_BUILD_TYPE=Debug",
     ]
@@ -135,10 +186,17 @@ def prepare(root, options, output, flags=""):
             "-DCMAKE_SHARED_LINKER_FLAGS=" + flags,
         ]
     command += options.get("configure_args", [])
-    run(command, work, output, "configure", options.get("timeout", 180))
-    build_project(work, build, options, output, "build")
+    if packages:
+        build = colcon_build(work, source, options, output, command)
+        database = output / "compile_commands.json"
+    else:
+        build = work / ".build"
+        command = [tool("cmake"), "-S", str(source), "-B", str(build), *command]
+        run(command, work, output, "configure", options.get("timeout", 180))
+        build_project(work, build, options, output, "build")
+        database = build / "compile_commands.json"
     if flags:
-        entries = json.loads((build / "compile_commands.json").read_text())
+        entries = json.loads(database.read_text())
         own = [
             entry
             for entry in entries
@@ -191,6 +249,25 @@ def test_project(work, build, options, output, label, accept_failure=False):
         label: 日志及相关证据文件的名称前缀。
         accept_failure: 是否接受 CTest 退出码 8 并将测试失败交给上层分类。
     """
+    packages = options.get("colcon_packages")
+    if packages:
+        single = dict(options)
+        del single["colcon_packages"]
+        summary = {}
+        for package in packages:
+            code, log, count = test_project(
+                work, build / package, single, output, f"{label}-{package}", True
+            )
+            summary[package] = dict(returncode=code, tests=count, log=str(log))
+        evidence = save(output, label, summary)
+        code = max(item["returncode"] for item in summary.values())
+        if code and not accept_failure:
+            raise CheckError(f"包测试失败，详见 {evidence}")
+        return (
+            code,
+            output / (label + ".json"),
+            sum(item["tests"] for item in summary.values()),
+        )
     junit = output / (label + ".xml")
     log, code = run(
         [
@@ -210,7 +287,10 @@ def test_project(work, build, options, output, label, accept_failure=False):
     )
     tree = ET.parse(junit)
     cases = tree.findall(".//testcase")
-    if not cases or any(c.find("skipped") is not None for c in cases):
+    if not cases or any(
+        c.find("skipped") is not None or c.get("status") in {"notrun", "disabled"}
+        for c in cases
+    ):
         raise CheckError("CTest 没有执行测试或存在跳过项")
     failed = any(
         c.find("failure") is not None or c.find("error") is not None for c in cases
@@ -243,7 +323,11 @@ def cpp_build(root, files, options, output):
         findings=[],
         tests=count,
         evidence=str(log),
-        scope="隔离 CMake 构建＋CTest；范围由 inputs/cmake_source 配置决定",
+        scope=(
+            "colcon 隔离构建和逐包 CTest"
+            if options.get("colcon_packages")
+            else "隔离 CMake 构建＋CTest；范围由 inputs/cmake_source 配置决定"
+        ),
     )
 
 
@@ -262,7 +346,9 @@ def clang_tidy(root, files, options, output):
     if any(not path.is_file() for path in selected):
         raise CheckError("inputs 没有包含全部选定 C++ 文件")
     headers = {p for p in selected if p.suffix in {".h", ".hh", ".hpp", ".hxx"}}
-    database = build / "compile_commands.json"
+    database = (
+        output if options.get("colcon_packages") else build
+    ) / "compile_commands.json"
     entries = json.loads(database.read_text())
     own = {compilation_path(e, work) for e in entries}
     own = {path for path in own if path.is_relative_to(work)}
@@ -330,6 +416,54 @@ def clang_tidy(root, files, options, output):
     )
 
 
+def line_coverage(rows):
+    """按可执行行数计算覆盖率，拒绝零分母。
+
+    Args:
+        rows: 已按检查范围过滤的 gcovr 文件记录。
+    """
+    covered = total = 0
+    for row in rows:
+        for line in row["lines"]:
+            if not line.get("gcovr/noncode", False):
+                total += 1
+                covered += line.get("count", 0) > 0
+    if not total:
+        raise CheckError("覆盖率可执行行数为0")
+    return 100 * covered / total
+
+
+def package_coverage(work, rows, packages):
+    """按最近的包清单归属选定源码，每个目标包都要有覆盖证据。
+
+    Args:
+        work: 隔离工作空间。
+        rows: 已选定的源码覆盖记录。
+        packages: 要求提供覆盖数据的包名列表。
+    """
+    groups = {name: [] for name in packages}
+    for row in rows:
+        path = (work / row["file"]).resolve()
+        for parent in path.parents:
+            if not parent.is_relative_to(work):
+                raise CheckError(f"找不到 {row['file']} 的包清单")
+            manifest = parent / "package.xml"
+            if manifest.is_file() and not manifest.is_symlink():
+                name = ET.parse(manifest).findtext("name", "").strip()
+                if name not in groups:
+                    raise CheckError(f"{row['file']} 不属于目标包")
+                groups[name].append(row)
+                break
+        else:
+            raise CheckError(f"找不到 {row['file']} 的包清单")
+    rates = {}
+    for name, group in groups.items():
+        if not group:
+            raise CheckError(f"{name} 缺少选定源码覆盖记录")
+        rates[name] = line_coverage(group)
+    return rates
+
+
 def cpp_coverage(root, files, options, output):
     """重新插桩构建和测试，以 gcovr 采集本轮 C++ 行覆盖率。
 
@@ -354,21 +488,9 @@ def cpp_coverage(root, files, options, output):
     rows = [row for row in data.get("files", []) if row["file"] in names]
     if set(names) - {row["file"] for row in rows}:
         raise CheckError("选定 C++ 文件缺少覆盖数据，请核对构建和 files 范围")
-    total = sum(
-        len([line for line in f["lines"] if not line.get("gcovr/noncode", False)])
-        for f in rows
-    )
-    covered = sum(
-        sum(
-            line.get("count", 0) > 0
-            for line in f["lines"]
-            if not line.get("gcovr/noncode", False)
-        )
-        for f in rows
-    )
-    if not total:
-        raise CheckError("覆盖率可执行行数为0")
-    rate = 100 * covered / total
+    rate = line_coverage(rows)
+    packages = options.get("colcon_packages", [])
+    per_package = package_coverage(work, rows, packages) if packages else {}
     threshold = options.get("minimum", 80)
     issues = (
         []
@@ -380,6 +502,7 @@ def cpp_coverage(root, files, options, output):
         findings=issues,
         tests=test_count,
         coverage=rate,
+        package_coverage=per_package,
         coverage_details=coverage_details(rows),
         evidence=str(path),
         scope="GCC/gcovr 本次插桩运行，覆盖率不是正确率",

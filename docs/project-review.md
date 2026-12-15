@@ -69,3 +69,39 @@ limits = { latency_ms = 50 }
 每轮都从独立输入副本开始。测量程序需生成类似 `{"checks":{"ready":true},"metrics":{"latency_ms":12}}` 的新文件。每轮均核对布尔判据和有限指标上限，超时按单轮计算。重复启动不能验证单进程长期运行，持续负载和资源采样由测量程序实现。
 
 `--profile stability` 执行 quick、full 和稳定性检查，要求 full 必需项和 stability 完成。`--profile release` 汇总所有模式及必需项，并要求非空的 `required.release`。两者都需要 `--run-commands` 授权。发布模式只执行配置中指定的检查，不会自行上传发布包。
+
+## ROS 2 多包 C++ 检查
+
+先加载目标 ROS 2 发行版的环境，确认 `colcon`、CMake 和所选分析器可用。以下是独立的两包配置。接入已有项目时，把需要的检查名和设置合并到原配置中。
+
+```toml
+version = 1
+source = ["src"]
+checks = ["cpp-build", "clang-tidy", "cpp-coverage", "cpp-sanitizers"]
+
+[settings.cpp-build]
+inputs = ["src"]
+colcon_packages = ["alpha", "beta"]
+
+[settings.clang-tidy]
+inputs = ["src"]
+colcon_packages = ["alpha", "beta"]
+
+[settings.cpp-coverage]
+inputs = ["src"]
+colcon_packages = ["alpha", "beta"]
+files = ["src/alpha/main.cpp", "src/beta/main.cpp"]
+minimum = 90
+
+[settings.cpp-sanitizers]
+inputs = ["src"]
+colcon_packages = ["alpha", "beta"]
+```
+
+运行 `supervisor check . --profile full --run-commands` 可构建、测试、分析并采集覆盖率。使用 deep 时还会运行上例的 ASan 和 UBSan。需要 TSan 时单独启用 `cpp-thread`，使用相同的输入和包列表。各检查器从独立副本重新构建，不使用工作区已有的 build 或 install。
+
+- `colcon_packages` 只填需要分析的 CMake 包名。工具通过 `--packages-up-to` 构建依赖。纯接口包等依赖保留在 inputs 中，无独立编译数据库或测试时不要把它们当作 C++ 测试目标。显式目标缺少编译数据库会报错。
+- colcon 模式默认在副本的 src 下发现包。工作空间布局不同时设置 `cmake_source`。源码依赖的外部目录也必须显式加入 inputs。`jobs` 控制并行构建的包数，`configure_args` 接受 CMake 的 `-D` 变量。超时分别作用于构建和各包测试。
+- 每个目标包独立执行 CTest 并核对 JUnit，空测试、跳过项或退出码矛盾会阻断检查。测试数以 CTest 入口计。只运行包已注册的测试，无法证明每个 ROS 节点都已启动。
+- 覆盖率按源码最近的 package.xml 归属包。每个目标包都需有选中的可执行源码行。报告中 `package_coverage` 给出各包的行覆盖率，`minimum` 仍按全部所选可执行行加权后的总体结果判定。仅声明的头文件可能没有覆盖记录，应在项目中明确需要测量的文件。
+- 不设置 `colcon_packages` 的检查沿用原有单个 CMake 入口。`cpp-mutation` 仍使用单个入口。

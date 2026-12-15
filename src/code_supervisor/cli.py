@@ -241,6 +241,8 @@ def write_report(output, report):
         if result.get("coverage_details"):
             details = result["coverage_details"]
             lines.append(f"  行覆盖率 {result['coverage']:.2f}%")
+            for package, rate in result.get("package_coverage", {}).items():
+                lines.append(f"  {package} 行覆盖率 {rate:.2f}%")
             for key, label in (("branches", "分支"), ("functions", "函数")):
                 value = details[key]
                 lines.append(
