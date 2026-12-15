@@ -520,6 +520,7 @@ def sanitizer_issues(output, packages):
         packages: 指定的 colcon 包名，空列表表示单个 CMake 工程。
     """
     patterns = {
+        "TSAN": r"(?:WARNING|SUMMARY|ERROR): ThreadSanitizer:|ThreadSanitizer: reported [1-9][0-9]* warnings?",
         "ASAN": r"(?:ERROR|SUMMARY): AddressSanitizer:|AddressSanitizer:DEADLYSIGNAL",
         "LSAN": r"(?:ERROR|SUMMARY): LeakSanitizer:",
         "UBSAN": r"(?:^.*:\d+(?::\d+)?: runtime error:|SUMMARY: UndefinedBehaviorSanitizer:)",
@@ -530,6 +531,11 @@ def sanitizer_issues(output, packages):
         for case in tree.findall(".//testcase"):
             name = case.get("name", "?")
             text = "\n".join(case.itertext())
+            if (
+                "FATAL: ThreadSanitizer:" in text
+                or "ThreadSanitizer: CHECK failed" in text
+            ):
+                raise CheckError(f"{label} / {name} 的线程检测运行环境不兼容")
             if (
                 "LeakSanitizer has encountered a fatal error" in text
                 or "ASan runtime does not come first" in text

@@ -614,6 +614,13 @@ def test_cpp_duplicate_protocol(tmp_path, monkeypatch, sources, duplicates, expe
 @pytest.mark.parametrize(
     "message,rule",
     [
+        ("WARNING: ThreadSanitizer: data race", "TSAN"),
+        ("WARNING: ThreadSanitizer: lock-order-inversion (potential deadlock)", "TSAN"),
+        ("SUMMARY: ThreadSanitizer: use of an invalid mutex", "TSAN"),
+        ("ThreadSanitizer: reported 2 warnings", "TSAN"),
+        ("ThreadSanitizer: reported 0 warnings", ""),
+        ("FATAL: ThreadSanitizer: unexpected memory mapping", "error"),
+        ("ThreadSanitizer: CHECK failed: t.cpp:12", "error"),
         ("==17==ERROR: LeakSanitizer: detected memory leaks", "LSAN"),
         ("ERROR: AddressSanitizer: heap-use-after-free", "ASAN"),
         ("AddressSanitizer:DEADLYSIGNAL", "ASAN"),
