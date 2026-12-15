@@ -152,7 +152,7 @@ OPTIONS = {
     "cpp-thread": MULTI_PACKAGE,
     "cpp-complexity": {"threshold"},
     "cpp-duplicates": {"min_lines", "min_tokens"},
-    "cpp-mutation": NATIVE | {"max_mutants"},
+    "cpp-mutation": MULTI_PACKAGE | {"max_mutants"},
     "runtime-dependencies": {"inputs", "runner", "scenarios", "architecture"},
     "business-contracts": {"inputs", "argv", "contract"},
     "acceptance": {"inputs", "argv", "report", "limits", "ros_topics", "ros_states"},

@@ -284,3 +284,61 @@ def test_cpp_mutation_sites_ignore_globals_and_literals():
     assert rows[0]["replacement"] == "-"
     with pytest.raises(CheckError):
         native.mutation_sites(b"int f( ;")
+
+
+@pytest.mark.parametrize("count,expected", [(2, "pass"), (1, "error")])
+def test_multi_package_mutant(tmp_path, monkeypatch, count, expected):
+    """各次多包变异独立构建，基线用例数变化不能计为杀死。
+
+    Args:
+        tmp_path: 隔离目录。
+        monkeypatch: 替换构建和测试边界。
+        count: 变异后用例数量。
+        expected: 应得状态。
+    """
+    from code_supervisor.adapters import validate_settings
+
+    source = tmp_path / "src/a.cc"
+    source.parent.mkdir()
+    source.write_text("int add(int x){return x+1;}")
+    options = dict(inputs=["src"], colcon_packages=["alpha", "beta"])
+    validate_settings({"cpp-mutation": options})
+
+    def prepare(root, options, output):
+        """按真实输入创建独立的变异副本。
+
+        Args:
+            root: 输入根目录。
+            options: 多包设置。
+            output: 本次构建目录。
+        """
+        work = native.snapshot(root, output, options)
+        return work, work / "build"
+
+    def test(work, build, options, output, label, accept_failure=False):
+        """核对每轮测试使用的副本。
+
+        Args:
+            work: 副本路径。
+            build: 构建目录。
+            options: 检查设置。
+            output: 证据目录。
+            label: 当前阶段。
+            accept_failure: 是否允许失败退出。
+        """
+        assert work / "build" == build and len(options["colcon_packages"]) == 2
+        if label == "baseline":
+            assert not accept_failure and work == output / "workspace"
+            return 0, output / "baseline.json", 2
+        assert accept_failure and work == output / "mutant-build-0/workspace"
+        assert "x-1" in (work / "src/a.cc").read_text()
+        return 8, output / "test.json", count
+
+    monkeypatch.setattr(native, "prepare", prepare)
+    monkeypatch.setattr(native, "test_project", test)
+    out = tmp_path / "out"
+    out.mkdir()
+    result = native.cpp_mutation(tmp_path, {"src/a.cc": "cpp"}, options, out)
+    assert result["status"] == expected
+    assert "x+1" in source.read_text()
+    assert source.read_bytes() == (out / "workspace/src/a.cc").read_bytes()

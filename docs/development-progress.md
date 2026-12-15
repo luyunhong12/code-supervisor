@@ -95,3 +95,7 @@ ros_states = { "/node" = ["inactive", "active"] }
 ## 第二十轮验证
 
 runtime-dependencies 在 runtime_edges 汇总实际观察的依赖、来源层、目标层、允许状态和命中场景。若采集器把已登记或已观察的内部模块原路径标为外部依赖，则拒绝该证据。已验证两个 Node 场景对同一依赖的合并，未执行的路径仍需额外场景。
+
+## 第二十一轮验证
+
+cpp-mutation 支持 colcon_packages。以两个独立 CMake 包做真实 colcon 构建，两个变异分别重建并执行两个 CTest 入口，两次均由测试检出。测试总数与基线不一致时报告错误。多包构建开销、真实 ROS 工程和等价变异仍需项目级复核。

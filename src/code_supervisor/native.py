@@ -752,7 +752,7 @@ def cpp_mutation(root, files, options, output):
     """
     names = selected_files(root, files, options, "cpp")
     work, build = prepare(root, options, output)
-    test_project(work, build, options, output, "baseline")
+    _, _, baseline_count = test_project(work, build, options, output, "baseline")
     records = []
     executed = 0
     for name in names:
@@ -771,32 +771,43 @@ def cpp_mutation(root, files, options, output):
                     + original[site["end"] :]
                 )
                 try:
-                    log, code = run(
-                        [
-                            tool("cmake"),
-                            "--build",
-                            str(build),
-                            "--clean-first",
-                            "--parallel",
-                            "2",
-                        ],
-                        work,
-                        output,
-                        f"mutant-build-{len(records)}",
-                        options.get("timeout", 180),
-                        accepted=(0, 1, 2),
-                    )
+                    current, directory = work, build
+                    if options.get("colcon_packages"):
+                        folder = output / f"mutant-build-{len(records)}"
+                        folder.mkdir()
+                        current, directory = prepare(work, options, folder)
+                        code = 0
+                    else:
+                        log, code = run(
+                            [
+                                tool("cmake"),
+                                "--build",
+                                str(build),
+                                "--clean-first",
+                                "--parallel",
+                                "2",
+                            ],
+                            work,
+                            output,
+                            f"mutant-build-{len(records)}",
+                            options.get("timeout", 180),
+                            accepted=(0, 1, 2),
+                        )
                     if code:
                         record["outcome"] = "invalid"
                     else:
-                        code, log, _ = test_project(
-                            work,
-                            build,
+                        code, log, count = test_project(
+                            current,
+                            directory,
                             options,
                             output,
                             f"mutant-test-{len(records)}",
                             True,
                         )
+                        if count != baseline_count:
+                            raise CheckError("变异后的测试数量与基线不符")
+                        record["tests"] = count
+                        record["test_log"] = str(log)
                         record["outcome"] = "survived" if code == 0 else "killed"
                         executed += 1
                 except CheckError as exc:

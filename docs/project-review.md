@@ -110,7 +110,7 @@ colcon_packages = ["alpha", "beta"]
 - colcon 模式默认在副本的 src 下发现包。工作空间布局不同时设置 `cmake_source`。源码依赖的外部目录也必须显式加入 inputs。`jobs` 控制并行构建的包数，`configure_args` 接受 CMake 的 `-D` 变量。超时分别作用于构建和各包测试。
 - 每个目标包独立执行 CTest 并核对 JUnit，空测试、跳过项或退出码矛盾会阻断检查。测试数以 CTest 入口计。只运行包已注册的测试，无法证明每个 ROS 节点都已启动。
 - 覆盖率按源码最近的 package.xml 归属包。每个目标包都需有选中的可执行源码行。报告中 `package_coverage` 给出各包的行覆盖率，`minimum` 仍按全部所选可执行行加权后的总体结果判定。仅声明的头文件可能没有覆盖记录，应在项目中明确需要测量的文件。
-- 不设置 `colcon_packages` 的检查沿用原有单个 CMake 入口。`cpp-mutation` 仍使用单个入口。
+- 不设置 `colcon_packages` 的检查沿用原有单个 CMake 入口。`cpp-mutation` 支持相同的多包配置，每次变异在新的工作空间重新构建所有目标包并逐包测试。测试总数变化或多包构建失败时保留错误状态。存活变异需要复核，测试数量一致不能证明用例完全相同。
 
 ## ROS 2 话题、服务和启动参数
 
