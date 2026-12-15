@@ -738,3 +738,27 @@ def test_instrumentation_manifest(tmp_path, change):
     else:
         with pytest.raises(CheckError):
             native.sanitizer_manifest(*args)
+
+
+def test_runtime_evidence(tmp_path):
+    """同一工作区内的多种运行错误应能分别定位到测试。
+
+    Args:
+        tmp_path: 隔离日志目录。
+    """
+    junit = tmp_path / "cases.xml"
+    junit.write_text(
+        '<testsuite><testcase name="core"><system-err>FATAL: ThreadSanitizer: unexpected memory mapping</system-err></testcase><testcase name="py"><system-out>libtsan.so.2: cannot allocate memory in static TLS block</system-out></testcase></testsuite>'
+    )
+    with pytest.raises(CheckError, match="TSAN-MAPPING"):
+        native.verify_runtime(tmp_path, "suite", "", junit)
+    evidence = json.loads((tmp_path / "suite-runtime.json").read_text())
+    assert evidence["cases"] == [
+        dict(name="core", codes=["TSAN-MAPPING"]),
+        dict(name="py", codes=["SAN-TLS"]),
+    ]
+    assert not native.runtime_problems("WARNING: ThreadSanitizer: data race")
+    assert "TSAN-INIT" in native.runtime_problems("ThreadSanitizer: CHECK failed")
+    assert "TSAN-FATAL" in native.runtime_problems(
+        "FATAL: ThreadSanitizer: unknown failure"
+    )

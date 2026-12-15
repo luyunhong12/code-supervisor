@@ -237,6 +237,78 @@ def build_project(work, build, options, output, label):
     )
 
 
+def runtime_problems(text):
+    """从运行日志识别检测器启动失败，不把竞争诊断混入环境问题。
+
+    Args:
+        text: CTest 日志或单个测试的标准输出与错误输出。
+    """
+    problems = {}
+    if (
+        "unexpected memory mapping" in text
+        or "ThreadSanitizer: incompatible memory layout" in text
+    ):
+        problems["TSAN-MAPPING"] = (
+            "地址空间映射冲突，请核对运行库与内核兼容性，并在兼容环境复测"
+        )
+    if re.search(
+        r"lib(?:t|a|ub|l)san\.so[^\n]*cannot allocate memory in static TLS block", text
+    ):
+        problems["SAN-TLS"] = (
+            "静态 TLS 空间不足，请核对宿主进程与动态扩展的运行库加载顺序"
+        )
+    if (
+        "ThreadSanitizer: CHECK failed" in text
+        or "ThreadSanitizer: failed to mmap" in text
+    ):
+        problems["TSAN-INIT"] = (
+            "线程检测器初始化或内部断言失败，需核对编译器与运行库版本"
+        )
+    if "FATAL: ThreadSanitizer:" in text and not any(
+        key.startswith("TSAN-") for key in problems
+    ):
+        problems["TSAN-FATAL"] = "线程检测器异常终止，请核对原始日志"
+    if "ASan runtime does not come first" in text:
+        problems["ASAN-ORDER"] = "地址检测运行库加载顺序错误"
+    if "LeakSanitizer has encountered a fatal error" in text:
+        problems["LSAN-FATAL"] = "泄漏检测器异常终止"
+    return problems
+
+
+def verify_runtime(output, label, text, junit):
+    """保存测试日志与各用例中的环境错误，失败时给出复查入口。
+
+    Args:
+        output: 隔离报告目录。
+        label: 本轮测试标识。
+        text: 本次运行器日志。
+        junit: 本次 CTest 生成的测试明细。
+    """
+    import platform
+
+    problems = runtime_problems(text)
+    cases = []
+    for case in ET.parse(junit).iter("testcase"):
+        found = runtime_problems("\n".join(case.itertext()))
+        if found:
+            cases.append(dict(name=case.get("name", "?"), codes=sorted(found)))
+            problems.update(found)
+    if problems:
+        path = save(
+            output,
+            label + "-runtime",
+            dict(
+                problems=problems,
+                cases=cases,
+                system=platform.system(),
+                kernel=platform.release(),
+                machine=platform.machine(),
+            ),
+        )
+        details = "，".join(f"{key} {value}" for key, value in problems.items())
+        raise CheckError(f"{label} 检测运行环境异常，{details}。证据 {path}")
+
+
 def test_project(work, build, options, output, label, accept_failure=False):
     """运行 CTest 并验证非空 JUnit，返回通过或发现失败。
 
@@ -313,12 +385,7 @@ def test_project(work, build, options, output, label, accept_failure=False):
             if failure.get("message", "").strip().lower() == "timeout":
                 raise CheckError(f"CTest 用例超时，不能判为测试检出问题：{junit}")
     text = log.read_text(errors="replace")
-    if (
-        "unexpected memory mapping" in text
-        or "ASan runtime does not come first" in text
-        or "LeakSanitizer has encountered a fatal error" in text
-    ):
-        raise CheckError("Sanitizer 运行环境不兼容，不能判断业务代码")
+    verify_runtime(output, label, text, junit)
     return code, log, result["tests"]
 
 
@@ -612,21 +679,10 @@ def sanitizer_issues(output, packages):
         for case in tree.findall(".//testcase"):
             name = case.get("name", "?")
             text = "\n".join(case.itertext())
-            if re.search(
-                r"lib(?:t|a|ub|l)san\.so[^\n]*cannot allocate memory in static TLS block",
-                text,
-            ):
-                raise CheckError(f"{label} / {name} 的检测运行环境无法加载运行库")
-            if (
-                "FATAL: ThreadSanitizer:" in text
-                or "ThreadSanitizer: CHECK failed" in text
-            ):
-                raise CheckError(f"{label} / {name} 的线程检测运行环境不兼容")
-            if (
-                "LeakSanitizer has encountered a fatal error" in text
-                or "ASan runtime does not come first" in text
-            ):
-                raise CheckError(f"{label} / {name} 的内存检测运行环境不兼容")
+            if problems := runtime_problems(text):
+                raise CheckError(
+                    f"{label} / {name} 的运行环境异常 {', '.join(problems)}"
+                )
             for rule, pattern in patterns.items():
                 if re.search(pattern, text, re.MULTILINE):
                     yield finding(
