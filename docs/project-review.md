@@ -78,6 +78,8 @@ limits = { latency_ms = 50 }
 
 同一张设置表中可增加 `minimums = { throughput = 40 }`，测量程序同时在 metrics 中写入 throughput 实测值。acceptance 和 stability 均支持上下限，恰好等于边界时通过。stability 仍要求非空 limits。单轮报告的 measurements 包含实测值及上下限，多轮报告的 metrics 包含最小值、峰值和从 1 开始的越界轮次 failed_rounds。
 
+在 `[settings.acceptance]` 或 `[settings.stability]` 中可用 `required_checks = ["ready", "reconnect"]` 指定每轮必须报告的布尔判据。漏报任一项时检查不完整，任一判据为 false 时验收失败。未配置该列表时仍核对报告中所有判据，但无法推断有无漏报。报告必须是本轮生成的普通 JSON 文件，重复键、空白判据名、非有限数值及链接替换都会导致错误。
+
 ## ROS 2 多包 C++ 检查
 
 先加载目标 ROS 2 发行版的环境，确认 `colcon`、CMake 和所选分析器可用。以下是独立的两包配置。接入已有项目时，把需要的检查名和设置合并到原配置中。

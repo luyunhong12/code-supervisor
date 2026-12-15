@@ -608,3 +608,130 @@ def test_invalid_minimums(bounds):
     """
     with pytest.raises(ValueError, match="minimums"):
         validate_settings(dict(acceptance=dict(limits={"delay": 3}, minimums=bounds)))
+
+
+@pytest.mark.parametrize(
+    "report,expected",
+    [
+        ('{"checks":{"ready":false,"ready":true}}', "error"),
+        ('{"checks":{"ready":false},"checks":{"ready":true}}', "error"),
+        ('{"checks":{"ready":true},"metrics":{"delay":99,"delay":1}}', "error"),
+        ('{"checks":{"ready":true," ":true}}', "error"),
+        ('{"checks":{"other":true}}', "error"),
+        ('{"checks":{"ready":true},"extra":NaN}', "error"),
+        ("[]", "error"),
+        ('{"checks":{"ready":false}}', "fail"),
+        ('{"checks":{"ready":true,"other":false}}', "fail"),
+        ('{"checks":{"ready":true}}', "pass"),
+    ],
+)
+def test_acceptance_evidence(tmp_path, report, expected):
+    """项目命令不能利用重复字段覆盖失败或遗漏必需判据。
+
+    Args:
+        tmp_path: 临时工程。
+        report: 命令输出的原始 JSON。
+        expected: 预期门禁状态。
+    """
+    (tmp_path / "report.py").write_text(
+        f"from pathlib import Path\nPath('run.json').write_text({report!r})"
+    )
+    settings = dict(
+        acceptance=dict(
+            inputs=["report.py"],
+            argv=["{python}", "report.py"],
+            report="run.json",
+            required_checks=["ready"],
+        )
+    )
+    validate_settings(settings)
+    row = advanced_checks(
+        tmp_path,
+        dict(checks=["acceptance"], settings=settings),
+        {"report.py": "python"},
+        tmp_path,
+        "full",
+        True,
+    )[0]
+    assert row["status"] == expected, row
+
+
+@pytest.mark.parametrize("required", [[], "ready", [" "], ["ready", "ready"], [False]])
+def test_invalid_required_checks(required):
+    """拒绝空白、重复或类型错误的判据名称。
+
+    Args:
+        required: 待核对的必需判据。
+    """
+    with pytest.raises(ValueError, match="required_checks"):
+        validate_settings(dict(stability=dict(required_checks=required)))
+
+
+@pytest.mark.parametrize("directory", [True, False])
+def test_linked_acceptance_report(tmp_path, directory):
+    """命令执行后重新核对文件及父目录，避免链接到旧证据。
+
+    Args:
+        tmp_path: 临时工程。
+        directory: 是否用父目录链接替换预期目录。
+    """
+    (tmp_path / "report.py").write_text(
+        "from pathlib import Path\nPath('old').mkdir()\n"
+        """Path('old/run.json').write_text('{"checks":{"ready":true}}')\n"""
+        + (
+            "Path('new').symlink_to('old')"
+            if directory
+            else "Path('new').mkdir()\nPath('new/run.json').symlink_to('../old/run.json')"
+        )
+    )
+    settings = dict(
+        acceptance=dict(
+            inputs=["report.py"], argv=["{python}", "report.py"], report="new/run.json"
+        )
+    )
+    row = advanced_checks(
+        tmp_path,
+        dict(checks=["acceptance"], settings=settings),
+        {"report.py": "python"},
+        tmp_path,
+        "full",
+        True,
+    )[0]
+    assert row["status"] == "error" and "原路径" in row["reason"], row
+
+
+def test_missing_second_round_check(tmp_path):
+    """每轮单独核对必需判据，上一轮的完整证据不能代替下一轮。
+
+    Args:
+        tmp_path: 临时工程目录。
+    """
+    (tmp_path / "report.py").write_text("""import json
+from pathlib import Path
+checks = {"ready": True}
+if Path.cwd().parent.name == "round-1":
+    checks["reconnect"] = True
+Path("report.json").write_text(json.dumps(dict(checks=checks, metrics=dict(delay=1))))
+""")
+    settings = dict(
+        stability=dict(
+            inputs=["report.py"],
+            argv=["{python}", "report.py"],
+            report="report.json",
+            limits={"delay": 2},
+            rounds=2,
+            required_checks=["ready", "reconnect"],
+        )
+    )
+    validate_settings(settings)
+    row = advanced_checks(
+        tmp_path,
+        dict(checks=["stability"], settings=settings),
+        {"report.py": "python"},
+        tmp_path,
+        "stability",
+        True,
+    )[0]
+    assert row["status"] == "error" and "reconnect" in row["reason"], row
+    assert "第 2 轮" in row["reason"]
+    assert list(tmp_path.rglob("round-1/acceptance.json"))

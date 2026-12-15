@@ -1,10 +1,10 @@
 """业务、性质测试与性能验收的结构化报告协议。"""
 
-import json
 import math
 
 from .checks import finding
 from .config import inside
+from .runtime_contracts import read_json
 from .tasks import CheckError, argv, run, save, snapshot
 
 
@@ -141,14 +141,24 @@ def acceptance(root, files, options, output):
         options.get("timeout", 300),
         accepted=(0, 1),
     )
-    data = json.loads(path.read_text())
+    if path.resolve() != path or not path.is_file():
+        raise CheckError("验收报告必须在本轮副本原路径生成且为普通文件")
+    try:
+        data = read_json(path)
+    except ValueError as exc:
+        raise CheckError(f"验收报告 JSON 无效：{exc}") from exc
+    if not isinstance(data, dict):
+        raise CheckError("验收报告必须为 JSON 对象")
     checks = data.get("checks")
     if (
         not isinstance(checks, dict)
         or not checks
-        or any(type(v) is not bool for v in checks.values())
+        or any(not key.strip() or type(v) is not bool for key, v in checks.items())
     ):
         raise CheckError("验收 report.checks 必须是非空布尔映射")
+    missing = sorted(set(options.get("required_checks", [])) - checks.keys())
+    if missing:
+        raise CheckError("验收报告缺少必需判据：" + "、".join(missing))
     issues = [
         finding("", 1, "ACCEPTANCE", name + " 未通过")
         for name, value in checks.items()
@@ -210,7 +220,10 @@ def stability(root, files, options, output):
     for index in range(1, rounds + 1):
         folder = output / f"round-{index}"
         folder.mkdir()
-        result = acceptance(root, files, options, folder)
+        try:
+            result = acceptance(root, files, options, folder)
+        except CheckError as exc:
+            raise CheckError(f"第 {index} 轮验收证据错误：{exc}") from exc
         metrics = result["measurements"]
         for key, elapsed in result["recovery_ms"].items():
             slowest[key] = max(slowest.get(key, 0), elapsed)

@@ -102,6 +102,7 @@ OPTIONS = {
         "recovery_ms",
         "ros_topics",
         "ros_states",
+        "required_checks",
     },
     "ros2-packages": {"paths"},
     "js-complexity": {
@@ -164,6 +165,7 @@ OPTIONS = {
         "minimums",
         "ros_topics",
         "ros_states",
+        "required_checks",
     },
 }
 
@@ -217,6 +219,15 @@ def validate_settings(settings):
                     )
                 ):
                     raise ValueError(f"{field} 必须为非空的非负有限数值映射")
+        if "required_checks" in options:
+            required = options["required_checks"]
+            if (
+                not isinstance(required, list)
+                or not required
+                or any(not isinstance(key, str) or not key.strip() for key in required)
+                or len(required) != len(set(required))
+            ):
+                raise ValueError("required_checks 必须是不重复的非空判据名称列表")
         if "ros_topics" in options or "ros_states" in options:
             from .acceptance import validate_ros
 
