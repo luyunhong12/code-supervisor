@@ -115,3 +115,79 @@ def test_incremental_gate_cli(tmp_path, monkeypatch, capsys, change, expected):
     )
     assert main() == expected
     assert "resolved" in json.loads(capsys.readouterr().out)
+
+
+def test_trends():
+    """可比报告提供指标及去重的边变化，不将缺测指标补成零。"""
+    old, new = reports()
+    for report, coverage, branch, target in [
+        (old, 78.5, None, "a"),
+        (new, 80, 84, "b"),
+    ]:
+        report["profile"] = "deep"
+        row = report["results"][0]
+        row.update(
+            coverage=coverage,
+            coverage_details=dict(branches=branch),
+            architecture=dict(edges=[dict(source="src", target=target)] * 2),
+        )
+    changes = compare_reports(old, new)["trends"]
+    assert changes["metrics"] == [
+        dict(
+            check="js-dependencies", metric="coverage", before=78.5, after=80, delta=1.5
+        )
+    ]
+    assert changes["dependencies"][0]["added"] == [dict(source="src", target="b")]
+    assert changes["dependencies"][0]["removed"] == [dict(source="src", target="a")]
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("profile", "quick"),
+        ("source_unchanged", False),
+        ("rule_set_version", "changed"),
+    ],
+)
+def test_unknown_trends(field, value):
+    """不同模式、快照失效或规则变化时不计算增减。
+
+    Args:
+        field: 待修改字段。
+        value: 新值。
+    """
+    old, new = reports()
+    for report in (old, new):
+        report["profile"] = "full"
+        report["results"][0]["tests"] = 1
+    new[field] = value
+    changes = compare_reports(old, new)["trends"]
+    assert not changes["comparable"] and changes["metrics"] == []
+
+
+def test_coverage_html(tmp_path):
+    """逐行报告保留分支与命中次数并转义文件名。
+
+    Args:
+        tmp_path: 报告目录。
+    """
+    from code_supervisor.trends import coverage_page
+
+    rows = [
+        dict(
+            file="a<b>.cpp",
+            lines=[
+                dict(line_number=3, count=0, branches=[dict(count=0)]),
+                dict(line_number=5, count=1),
+                {"gcovr/noncode": True, "count": 0},
+            ],
+        )
+    ]
+    coverage_page(rows, tmp_path)
+    page = (tmp_path / "coverage.html").read_text()
+    assert (
+        "a&lt;b&gt;.cpp" in page
+        and "已覆盖 1/2" in page
+        and 'class="miss"' in page
+        and "0/1" in page
+    )

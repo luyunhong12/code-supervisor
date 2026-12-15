@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .tasks import CheckError, tool
+from .trends import trends
 
 
 def issue_key(check, issue):
@@ -139,6 +140,14 @@ def compare_reports(before, after):
         added=added,
         resolved=resolved,
         unverified=unverified,
+        trends=trends(
+            previous,
+            current,
+            snapshots_valid
+            and not scope_changed
+            and before.get("profile") is not None
+            and before.get("profile") == after.get("profile"),
+        ),
         statuses=[
             dict(
                 id=name,

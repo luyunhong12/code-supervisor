@@ -111,6 +111,9 @@ def dependencies(root, files, options, output):
             for line, text in enumerate(path.read_text().splitlines(), 1):
                 match = re.match(r'\s*#\s*include\s*[<"]([^>"]+)', text)
                 if match:
+                    edges.append(
+                        dict(source=name, target=match[1], file=name, line=line)
+                    )
                     for rule in include_rules:
                         if name.startswith(rule["from"]) and match[1].startswith(
                             rule["to"]
@@ -126,6 +129,7 @@ def dependencies(root, files, options, output):
     return dict(
         status="fail" if issues else "pass",
         findings=issues,
+        dependency_edges=edges,
         evidence=save(output, "dependencies", edges),
         scope="显式禁止的静态导入/include；动态加载与职责合理性仍需审查",
     )

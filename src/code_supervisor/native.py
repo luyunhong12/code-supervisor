@@ -489,6 +489,8 @@ def cpp_coverage(root, files, options, output):
     if set(names) - {row["file"] for row in rows}:
         raise CheckError("选定 C++ 文件缺少覆盖数据，请核对构建和 files 范围")
     rate = line_coverage(rows)
+    from .trends import coverage_page
+
     packages = options.get("colcon_packages", [])
     per_package = package_coverage(work, rows, packages) if packages else {}
     threshold = options.get("minimum", 80)
@@ -504,6 +506,7 @@ def cpp_coverage(root, files, options, output):
         coverage=rate,
         package_coverage=per_package,
         coverage_details=coverage_details(rows),
+        coverage_page=coverage_page(rows, output),
         evidence=str(path),
         scope="GCC/gcovr 本次插桩运行，覆盖率不是正确率",
     )
