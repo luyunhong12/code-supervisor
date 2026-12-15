@@ -179,7 +179,14 @@ def prepare(root, options, output, flags=""):
         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
         "-DCMAKE_BUILD_TYPE=Debug",
     ]
-    if flags:
+    if flags and options.get("instrumentation_scope") == "targets":
+        # 只为明确选择的 CMake 工程设置编译和链接选项，保持 Python 宿主依赖独立。
+        hook = output / "sanitizer-targets.cmake"
+        hook.write_text(f"add_compile_options({flags})\nadd_link_options({flags})\n")
+        command.extend(
+            f"-DCMAKE_PROJECT_{name}_INCLUDE={hook.resolve()}" for name in packages
+        )
+    elif flags:
         command += [
             "-DCMAKE_C_FLAGS=" + flags,
             "-DCMAKE_CXX_FLAGS=" + flags,
@@ -268,11 +275,45 @@ def runtime_problems(text):
         key.startswith("TSAN-") for key in problems
     ):
         problems["TSAN-FATAL"] = "线程检测器异常终止，请核对原始日志"
+    if (
+        "AddressSanitizer: CHECK failed" in text
+        or "AddressSanitizer: failed to intercept" in text
+    ):
+        problems["ASAN-INIT"] = (
+            "地址检测运行库拦截器或内部断言失败，请核对宿主和插件的运行库"
+        )
     if "ASan runtime does not come first" in text:
         problems["ASAN-ORDER"] = "地址检测运行库加载顺序错误"
     if "LeakSanitizer has encountered a fatal error" in text:
         problems["LSAN-FATAL"] = "泄漏检测器异常终止"
     return problems
+
+
+def leak_records(text):
+    """按进程拆分泄漏日志，提取分配栈线索，不将宿主栈等同于业务缺陷。
+
+    Args:
+        text: 测试输出的完整日志。
+    """
+    records = []
+    for section in re.split(r"(?===\d+==ERROR: LeakSanitizer:)", text):
+        match = re.match(r"==(\d+)==ERROR: LeakSanitizer:", section)
+        if not match:
+            continue
+        stack = section.split("SUMMARY:", 1)[0]
+        allocations = re.findall(
+            r"(?:Direct|Indirect) leak of (\d+) byte\(s\) in (\d+) object", stack
+        )
+        frames = re.findall(r"^\s*#1\s+([^\n]+)", stack, re.MULTILINE)
+        records.append(
+            dict(
+                pid=int(match[1]),
+                bytes=sum(int(size) for size, _ in allocations),
+                objects=sum(int(count) for _, count in allocations),
+                frames=frames,
+            )
+        )
+    return records
 
 
 def verify_runtime(output, label, text, junit):
@@ -288,11 +329,20 @@ def verify_runtime(output, label, text, junit):
 
     problems = runtime_problems(text)
     cases = []
+    leaks = []
     for case in ET.parse(junit).iter("testcase"):
-        found = runtime_problems("\n".join(case.itertext()))
+        content = "\n".join(case.itertext())
+        found = runtime_problems(content)
+        leaks.extend(
+            dict(row, case=case.get("name", "?")) for row in leak_records(content)
+        )
         if found:
             cases.append(dict(name=case.get("name", "?"), codes=sorted(found)))
             problems.update(found)
+    seen = {row["pid"] for row in leaks}
+    leaks.extend(row for row in leak_records(text) if row["pid"] not in seen)
+    if leaks:
+        save(output, label + "-leaks", leaks)
     if problems:
         path = save(
             output,
@@ -773,7 +823,12 @@ def sanitizers(root, files, options, output):
         tests=count,
         evidence=str(log),
         instrumented_variants=variants,
-        scope=f"实际执行的 {kind} 测试路径；未执行时序不作保证",
+        scope=(
+            "仅对声明的目标包插桩，依赖包未要求插桩；"
+            if options.get("instrumentation_scope") == "targets"
+            else ""
+        )
+        + f"实际执行的 {kind} 测试路径；未执行时序不作保证",
     )
 
 

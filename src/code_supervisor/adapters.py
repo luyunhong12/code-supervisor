@@ -155,7 +155,7 @@ OPTIONS = {
     "cpp-build": MULTI_PACKAGE,
     "clang-tidy": MULTI_PACKAGE,
     "cpp-coverage": MULTI_PACKAGE | {"minimum"},
-    "cpp-sanitizers": MULTI_PACKAGE | {"kind"},
+    "cpp-sanitizers": MULTI_PACKAGE | {"kind", "instrumentation_scope"},
     "cpp-thread": MULTI_PACKAGE,
     "cpp-complexity": {"threshold"},
     "cpp-duplicates": {"min_lines", "min_tokens"},
@@ -261,6 +261,16 @@ def validate_settings(settings):
             or not 2 <= options.get("rounds", 3) <= 1000
         ):
             raise ValueError("stability.rounds 必须为 2 至 1000 的整数")
+        if "instrumentation_scope" in options:
+            if (
+                options["instrumentation_scope"] != "targets"
+                or not options.get("colcon_packages")
+                or not options.get("files")
+                or options.get("kind", "address,undefined") != "address,undefined"
+            ):
+                raise ValueError(
+                    "instrumentation_scope 仅支持显式提供 colcon_packages 和 files 的 targets 内存检测"
+                )
         if "colcon_packages" in options:
             packages = options["colcon_packages"]
             if (

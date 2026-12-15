@@ -195,3 +195,69 @@ def test_gcovr_demangled():
     assert native.coverage_details([row])["uncovered_functions"] == [
         dict(file="a.cpp", name="a()")
     ]
+
+
+def test_target_scope(tmp_path, monkeypatch):
+    """仅目标包插桩时仍需验证编译证据。
+
+    Args:
+        tmp_path: 临时工程。
+        monkeypatch: 编译命令替身。
+    """
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/node.cpp").touch()
+    options = dict(
+        inputs=["src"],
+        colcon_packages=["driver"],
+        files=["src/node.cpp"],
+        instrumentation_scope="targets",
+    )
+    adapters.validate_settings({"cpp-sanitizers": options})
+    with pytest.raises(ValueError):
+        adapters.validate_settings({"cpp-sanitizers": dict(options, files=[])})
+    payload = {
+        "workspace/build/driver/compile_commands.json": [
+            dict(
+                file="../../src/node.cpp",
+                directory=".",
+                command="g++ -fsanitize=address,undefined",
+            )
+        ]
+    }
+    calls = install_runner(monkeypatch, native, tmp_path, payload)
+    native.prepare(tmp_path, options, tmp_path, "-fsanitize=address,undefined")
+    cmd = calls[0][0][0]
+    assert any(arg.startswith("-DCMAKE_PROJECT_driver_INCLUDE=") for arg in cmd)
+    assert not any(arg.startswith("-DCMAKE_CXX_FLAGS=") for arg in cmd)
+    assert "add_link_options" in (tmp_path / "sanitizer-targets.cmake").read_text()
+
+
+def test_leak_pid():
+    """保留分进程泄漏证据，拦截器故障仍判执行错误。"""
+    message = "==3==ERROR: LeakSanitizer: leak\nDirect leak of 42 byte(s) in 2 object(s) allocated from:\n #1 PyObject_Malloc\nSUMMARY: AddressSanitizer: 42 byte(s) leaked\n"
+    result = native.leak_records(message + message.replace("==3==", "==4=="))
+    assert [r["pid"] for r in result] == [3, 4]
+    assert result[0]["bytes"] == 42 and result[1]["frames"] == ["PyObject_Malloc"]
+    assert "ASAN-INIT" in native.runtime_problems(
+        "AddressSanitizer: CHECK failed: asan_interceptors.cpp"
+    )
+
+
+def test_leak_case(tmp_path):
+    """控制台与测试日志重复的同一进程仅计一次。
+
+    Args:
+        tmp_path: 临时证据目录。
+    """
+    message = "==45==ERROR: LeakSanitizer: detected memory leaks\nIndirect leak of 10 byte(s) in 1 object(s)"
+    junit = tmp_path / "a.xml"
+    junit.write_text(
+        f'<testsuite><testcase name="probe"><system-err>{message}</system-err></testcase></testsuite>'
+    )
+    native.verify_runtime(tmp_path, "test", message, junit)
+    records = json.loads((tmp_path / "test-leaks.json").read_text())
+    assert (
+        len(records) == 1
+        and records[0]["case"] == "probe"
+        and records[0]["bytes"] == 10
+    )
