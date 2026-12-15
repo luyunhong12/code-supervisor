@@ -3,6 +3,8 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import html
+import time
 import json
 from pathlib import Path
 import subprocess
@@ -18,12 +20,13 @@ from .onboarding import (
     setup_frontend,
     toolchain_identity,
 )
+from .inventory import project_inventory, completeness, summary_lines
 from .exceptions import apply_exceptions
 from .adapters import REGISTRY, advanced_checks
 from .checks import black_check, python_docs, ruff_check
-from .config import PROFILE_ORDER, discover, load
+from .config import PROFILE_ORDER, profile_selected, discover, load
 from .cpp import cpp_docs
-from .process import execute
+from .process import execute, junit_result
 from .reporting import compare_reports, doctor, sarif
 
 TEMPLATE = """version = 1
@@ -107,6 +110,7 @@ def builtin_checks(root, cfg, files, output):
     for name in cfg["checks"]:
         if name in REGISTRY:
             continue
+        start = time.monotonic()
         language = "cpp" if name == "cpp-docs" else "python"
         selected = [f for f, lang in files.items() if lang == language]
         if not selected:
@@ -127,6 +131,9 @@ def builtin_checks(root, cfg, files, output):
                     result = callback(root, selected)
             except Exception as exc:
                 result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"}
+                if isinstance(exc, ModuleNotFoundError):
+                    result["missing_tool"] = str(exc)
+            result["seconds"] = round(time.monotonic() - start, 4)
         results.append(dict(result, id=name, files=selected))
     return results
 
@@ -141,10 +148,9 @@ def command_checks(root, cfg, profile, enabled, output):
         enabled: 是否允许执行项目命令或需要授权的高级检查。
         output: 本次检查的独立输出目录，调用前应已创建。
     """
-    order = PROFILE_ORDER
     results = []
     for item in cfg["commands"]:
-        selected = order[item.get("profile", "full")] <= order[profile]
+        selected = profile_selected(item.get("profile", "full"), profile)
         if not selected or not enabled:
             result = {
                 "status": "not-run",
@@ -155,13 +161,27 @@ def command_checks(root, cfg, profile, enabled, output):
                 ),
             }
         else:
+            junit = output / (item["id"] + ".junit.xml")
+            collect = any("{junit}" in arg for arg in item["argv"])
+            if collect and (junit.exists() or junit.is_symlink()):
+                results.append(
+                    dict(
+                        id=item["id"],
+                        selected=True,
+                        status="error",
+                        reason="拒绝复用已有 JUnit 文件",
+                    )
+                )
+                continue
             result = execute(
-                item["argv"],
+                [arg.replace("{junit}", str(junit)) for arg in item["argv"]],
                 root,
                 output / (item["id"] + ".log"),
                 item["timeout"],
                 item["finding_codes"],
             )
+            if collect:
+                junit_result(junit, result)
         results.append(dict(result, id=item["id"], selected=selected))
     return results
 
@@ -200,8 +220,34 @@ def write_report(output, report):
         "通过仅指本次已执行的规则子集，不是完整 Google/Doxygen 或业务正确性认证。",
         "",
     ]
+    if "completeness" in report:
+        lines.extend(summary_lines(report))
+        for item in report["completeness"]["manual_review"]:
+            lines.append(
+                f"人工核对 {item.get('file')}:{item.get('line')} {item['reason']}"
+            )
+        for name in report["inventory"]["outside_source"]:
+            lines.append("源码范围外 " + name)
     for result in report["results"]:
         lines.append(f"{result['id']}：{LABELS[result['status']]}")
+        if "seconds" in result:
+            lines.append(f"  耗时 {result['seconds']} 秒")
+        if "tests" in result:
+            lines.append(f"  测试数 {result['tests']}")
+        if "tests_skipped" in result:
+            lines.append(
+                f"  跳过 {result['tests_skipped']}，失败 {result['tests_failed']}"
+            )
+        if result.get("coverage_details"):
+            details = result["coverage_details"]
+            lines.append(f"  行覆盖率 {result['coverage']:.2f}%")
+            for key, label in (("branches", "分支"), ("functions", "函数")):
+                value = details[key]
+                lines.append(
+                    f"  {label}覆盖率 " + ("未知" if value is None else f"{value:.2f}%")
+                )
+            for line in details["uncovered_lines"]:
+                lines.append(f"  未覆盖 {line['file']}:{line['line']}")
         if result.get("gate_status"):
             lines.append("  门禁例外已接受；原始失败诊断保留。")
         for key in ("reason", "scope"):
@@ -218,6 +264,10 @@ def write_report(output, report):
         "人工审查：参数单位、契约真实性、架构职责、物理判据仍须人工/AI结合证据审查。",
         "高级检查以各项实际状态与证据为准；未执行的模式不计为通过。",
     ]
+    page = '<!doctype html><html lang="zh"><meta charset="utf-8"><title>工程检查报告</title><style>body{max-width:72rem;margin:3rem auto;padding:1rem;color:#183449}pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}</style><h1>工程检查报告</h1><pre>'
+    (output / "report.html").write_text(
+        page + html.escape("\n".join(lines)) + "</pre></html>", encoding="utf-8"
+    )
     (output / "report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -233,7 +283,17 @@ def check(args):
     config = args.config.resolve() if args.config else root / "supervisor.toml"
     cfg = load(root, config)
     files = discover(root, cfg)
-    if not files:
+    if not files and "ros2-packages" in cfg["checks"]:
+        from .config import walk
+
+        if not any(item.name == "package.xml" for item in walk(root)):
+            raise ValueError("未找到 ROS 包清单")
+        if not profile_selected(
+            cfg["settings"].get("ros2-packages", {}).get("profile", "full"),
+            args.profile,
+        ):
+            raise ValueError("纯接口工程需要运行包含 ros2-packages 的模式")
+    elif not files:
         from .parameter_docs import config_files
 
         options = cfg.get("settings", {}).get("parameter-docs", {})
@@ -262,6 +322,7 @@ def check(args):
         git=git_metadata(root),
         files=files,
         hashes=before,
+        inventory=project_inventory(root, cfg, files, output),
         config=str(config),
         config_sha256=hashlib.sha256(config.read_bytes()).hexdigest(),
         policy_hashes=fingerprints(root, cfg["policy"]),
@@ -271,7 +332,22 @@ def check(args):
     results.extend(
         advanced_checks(root, cfg, files, output, args.profile, args.run_commands)
     )
-    for name in cfg["required"].get(args.profile, []):
+    required = set(cfg["required"].get(args.profile, []))
+    if args.profile in {"stability", "release"}:
+        required.update(cfg["required"].get("full", []))
+        required.add("stability")
+    if args.profile == "release":
+        for names in cfg["required"].values():
+            required.update(names)
+        if not cfg["required"].get("release"):
+            results.append(
+                dict(
+                    id="release-policy",
+                    status="error",
+                    reason="发布检查需显式声明 required.release",
+                )
+            )
+    for name in sorted(required):
         match = next((r for r in results if r["id"] == name), None)
         if match is None:
             results.append(
@@ -294,6 +370,14 @@ def check(args):
             hashlib.sha256(config.read_bytes()).hexdigest() != report["config_sha256"]
         )
         changed |= fingerprints(root, cfg["policy"]) != report["policy_hashes"]
+        current = project_inventory(root, cfg, files, output)["input_hashes"]
+        original = report["inventory"]["input_hashes"]
+        report["changed_inputs"] = sorted(
+            name
+            for name in current.keys() | original.keys()
+            if current.get(name) != original.get(name)
+        )
+        changed |= bool(report["changed_inputs"])
         changed |= toolchain_identity(root) != report["toolchain"]
     except OSError:
         changed = True
@@ -305,12 +389,25 @@ def check(args):
                 reason="检查期间源码、配置或规范变化，结果不代表一致快照",
             )
         )
+    if getattr(args, "strict_scope", False) and (
+        report["inventory"]["outside_source"]
+        or any(item["status"] == "not-run" for item in results)
+    ):
+        results.append(
+            dict(
+                id="scope",
+                status="error",
+                reason="存在范围外源码或已配置但未执行的检查",
+            )
+        )
     apply_exceptions(
         results, root / cfg["exceptions"] if cfg.get("exceptions") else None
     )
     report.update(
         results=results, exit_code=outcome(results), source_unchanged=not changed
     )
+    report["completeness"] = completeness(cfg, report)
+    print("\n".join(summary_lines(report)))
     write_report(output, report)
     for result in results:
         print(
@@ -341,6 +438,9 @@ def main():
             "frontend",
         ),
         default="all",
+    )
+    environment.add_argument(
+        "--verify", action="store_true", help="执行 Python/C++ 外部工具版本探针"
     )
     environment.add_argument("--project", type=Path, default=Path.cwd())
     setup = sub.add_parser("setup", help="输出前端依赖安装计划；--install 才执行")
@@ -377,9 +477,14 @@ def main():
     )
     run = sub.add_parser("check", help="检查源码并输出证据")
     run.add_argument("project", type=Path)
+    run.add_argument(
+        "--strict-scope",
+        action="store_true",
+        help="存在范围外源码或配置检查未执行时返回 2",
+    )
     run.add_argument("--config", type=Path)
     run.add_argument("--output", type=Path)
-    run.add_argument("--profile", choices=("quick", "full", "deep"), default="quick")
+    run.add_argument("--profile", choices=tuple(PROFILE_ORDER), default="quick")
     run.add_argument(
         "--run-commands",
         action="store_true",
@@ -398,7 +503,11 @@ def main():
                 "frontend",
             }:
                 return frontend_doctor(args.project.resolve(), args.language)
-            return doctor(args.language)
+            return (
+                doctor(args.language, verify=True)
+                if args.verify
+                else doctor(args.language)
+            )
         if args.action == "compare":
             before = json.loads(args.before.read_text())
             after = json.loads(args.after.read_text())

@@ -340,7 +340,7 @@ def cpp_coverage(root, files, options, output):
         output: 本次检查的独立输出目录，调用前应已创建。
     """
     work, build = prepare(root, options, output, "--coverage -O0 -g")
-    test_project(work, build, options, output, "coverage-tests")
+    _, _, test_count = test_project(work, build, options, output, "coverage-tests")
     path = output / "gcovr.json"
     run(
         [tool("gcovr"), "--root", str(work), "--json", str(path), str(build)],
@@ -378,7 +378,9 @@ def cpp_coverage(root, files, options, output):
     return dict(
         status="fail" if issues else "pass",
         findings=issues,
+        tests=test_count,
         coverage=rate,
+        coverage_details=coverage_details(rows),
         evidence=str(path),
         scope="GCC/gcovr 本次插桩运行，覆盖率不是正确率",
     )
@@ -642,4 +644,51 @@ def cpp_mutation(root, files, options, output):
         executed=executed,
         evidence=save(output, "cpp-mutation", records),
         scope="有限二元算子变异；每项重新构建，不能替代所有 C++ 故障类型或 Mull 全部算子",
+    )
+
+
+def coverage_details(rows):
+    """按实际 gcovr 记录统计分支和函数，缺少记录时返回未知。
+
+    Args:
+        rows: 已按自有源码范围过滤的覆盖率文件记录。
+    """
+    lines = [
+        (row["file"], line)
+        for row in rows
+        for line in row["lines"]
+        if not line.get("gcovr/noncode", False)
+    ]
+    branches = [
+        branch["count"] for _, line in lines for branch in line.get("branches", [])
+    ]
+    functions = [
+        (row["file"], func)
+        for row in rows
+        for func in row.get("functions", [])
+        if not func.get("gcovr/excluded", False)
+    ]
+    return dict(
+        branches=(
+            100 * sum(value > 0 for value in branches) / len(branches)
+            if branches
+            else None
+        ),
+        functions=(
+            100
+            * sum(func["execution_count"] > 0 for _, func in functions)
+            / len(functions)
+            if functions
+            else None
+        ),
+        uncovered_lines=[
+            dict(file=name, line=line.get("line_number"))
+            for name, line in lines
+            if not line.get("count")
+        ],
+        uncovered_functions=[
+            dict(file=name, name=func["name"])
+            for name, func in functions
+            if not func["execution_count"]
+        ],
     )

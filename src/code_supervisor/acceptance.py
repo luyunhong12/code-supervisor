@@ -67,3 +67,42 @@ def acceptance(root, files, options, output):
         evidence=save(output, "acceptance", data),
         scope="项目定义的业务、性质或性能判据；不能自动推断物理模型是否真实",
     )
+
+
+def stability(root, files, options, output):
+    """多轮重建隔离副本，逐轮验收并记录指标的最小值与峰值。
+
+    Args:
+        root: 工程根目录。
+        files: 选定源码。
+        options: 验收配置与轮次。
+        output: 独立证据目录。
+    """
+    rounds = options.get("rounds", 3)
+    limits = options.get("limits")
+    if not limits:
+        raise CheckError("稳定性检查需要声明非空指标上限 limits")
+    issues, samples = [], []
+    for index in range(1, rounds + 1):
+        folder = output / f"round-{index}"
+        folder.mkdir()
+        result = acceptance(root, files, options, folder)
+        metrics = json.loads((folder / "acceptance.json").read_text())["metrics"]
+        samples.append({key: metrics[key] for key in limits})
+        for issue in result["findings"]:
+            issues.append(dict(issue, message=f"第 {index} 轮 {issue['message']}"))
+    summary = {
+        key: dict(
+            minimum=min(row[key] for row in samples),
+            peak=max(row[key] for row in samples),
+        )
+        for key in limits
+    }
+    return dict(
+        status="fail" if issues else "pass",
+        findings=issues,
+        rounds=rounds,
+        metrics=summary,
+        evidence=save(output, "stability", samples),
+        scope="重复隔离验收，指标由项目命令测量；不证明单进程长期稳定性",
+    )

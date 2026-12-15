@@ -3,6 +3,8 @@
 from collections import Counter, defaultdict
 import importlib.metadata
 import json
+import subprocess
+import sys
 from pathlib import Path
 from urllib.parse import quote
 
@@ -226,11 +228,50 @@ def sarif(report):
     }
 
 
-def doctor(language="all"):
+def executable_info(name, verify):
+    """标记工具来源，可选运行版本探针。
+
+    Args:
+        name: 工具名称。
+        verify: 是否允许执行版本查询。
+    """
+    path = Path(tool(name))
+    managed = Path(__file__).resolve().parents[2] / ".tools"
+    source = "PATH"
+    if path.parent == Path(sys.executable).parent:
+        source = "interpreter"
+    elif path.is_relative_to(managed):
+        source = "managed"
+    row = dict(tool=name, path=str(path), source=source, available=True)
+    if source == "PATH" and set(path.parts) & {".venv", ".generated", "venv", ".tools"}:
+        row["warning"] = "来自外部项目环境，请确认路径"
+    if verify:
+        try:
+            result = subprocess.run(
+                [str(path), "--version"], capture_output=True, timeout=20
+            )
+            lines = (
+                (result.stdout or result.stderr)
+                .decode(errors="replace")
+                .strip()
+                .splitlines()
+            )
+            row.update(
+                available=result.returncode == 0 and bool(lines),
+                version=" ".join(lines[:3])[:250],
+                returncode=result.returncode,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            row.update(available=False, reason=str(exc))
+    return row
+
+
+def doctor(language="all", verify=False):
     """按语言列出工具和包是否可发现，不冒充真实功能测试。
 
     Args:
         language: python、cpp 或 all；仅要求所选工具链。
+        verify: 是否执行外部工具的版本探针。
     """
     rows = []
     executables = {
@@ -249,6 +290,11 @@ def doctor(language="all"):
     }
     packages = {
         "python": (
+            "black",
+            "ruff",
+            "PyYAML",
+            "tomlkit",
+            "pytest",
             "crapper",
             "dryer",
             "mutator",
@@ -261,7 +307,7 @@ def doctor(language="all"):
     groups = ("python", "cpp") if language == "all" else (language,)
     for name in dict.fromkeys(name for group in groups for name in executables[group]):
         try:
-            rows.append(dict(tool=name, path=tool(name), available=True))
+            rows.append(executable_info(name, verify))
         except CheckError:
             rows.append(dict(tool=name, available=False))
     for name in dict.fromkeys(name for group in groups for name in packages[group]):

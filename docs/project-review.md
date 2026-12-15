@@ -1,0 +1,71 @@
+# 核对一次工程检查的范围
+
+在 Code Supervisor 仓库运行以下命令。把路径改成目标工程，执行自定义命令之前先审阅目标配置。
+
+```bash
+.venv/bin/supervisor doctor --verify
+.venv/bin/supervisor check ../my_project --profile full --run-commands
+```
+
+默认的 doctor 只检查可发现性。Python 和 C++ 的 `--verify` 还会执行外部程序的版本查询，因此只应使用可信 PATH。Python 包显示安装版本。工具搜索顺序为当前解释器目录、仓库 .tools、PATH。PATH 中常见的外部虚拟环境路径会有警告。安装和更新仍通过 `bash scripts/bootstrap.sh` 完成。运行依赖系统提供的 venv、编译器和 Node 等基础工具。
+
+## 读报告
+
+先看 report.html 或 report.txt 的范围摘要，再查 report.json。
+
+- `completeness.states` 列出各项状态。候选项根据识别到的语言和包清单推断。通用检查还需确认项目是否有对应输入。配置过的检查以本次结果为准。
+- `completed` 只统计得到通过或失败结论的检查。错误、工具缺失、未执行、未配置和不适用均单列。`manual_review` 保留需要人工确认的参数位置。
+- `files` 是源码选择器选中的文件。各检查器可能继续缩小范围。`inventory.outside_source` 列出扫描根之外的已识别源码，可能包含第三方代码或示例。
+- `inventory.excluded` 列出跳过的路径，包括符号链接和整个生成目录。工具不进入这些目录逐文件计数。`unclassified` 列出无法按已知类型分类的文件。
+- `inventory.input_hashes` 记录源码、常见配置、构建文件和接口的 SHA-256。显式 exclude 过滤的源码仍可参与快照。检查前后有增删或内容变化时，`changed_inputs` 给出路径，门禁返回 2。两次快照无法发现中途改动后原样恢复的情况。
+
+默认不因候选能力缺少配置而阻断。需要某项检查时在 `[required]` 中按模式列出。额外选项 `--strict-scope` 会在存在范围外源码或配置项未执行时返回 2，包括当前模式没有选择的项目。它不会把所有候选项强制设为必需项。
+
+## 测试计数和覆盖率
+
+自定义测试命令可通过 `{junit}` 使用独立的本轮输出文件。例如在已有配置追加以下命令并按需加入 required。
+
+```toml
+[[commands]]
+id = "unit"
+argv = ["{python}", "-m", "pytest", "--junitxml={junit}"]
+```
+
+空用例、跳过用例、缺报告及退出码与失败记录矛盾均返回执行错误。没有占位符的命令仍按原退出码协议判断，不推测用例数。cpp-coverage 继续按行覆盖率设门槛。分支和函数统计来自所选文件的 gcovr 原始记录，缺少记录时显示未知。未覆盖行与函数见 `coverage_details`。
+
+## ROS 2 静态核对
+
+将 `ros2-packages` 和 `ros2-parameters` 加入原有 checks。默认从 full 开始。接口包可以单独启用前者。
+
+```toml
+[settings.ros2-packages]
+paths = ["src"]
+
+[settings.ros2-parameters]
+source = "src/demo/src/node.cpp"
+config = "src/demo/config/node.yaml"
+node = "demo"
+function = "declare_parameter"
+```
+
+包检查核对包名、无条件构建依赖环、ament_cmake 的 project 名、字面量接口登记和分段。宏和动态列表需要构建验证。packages.json 记录包版本、声明的许可证和依赖，不能据此判断许可证兼容性。
+
+参数检查一次绑定一个节点的扁平 YAML 和一个 Python 或 C++ 文件。可以指定参数包装函数名。重复 YAML 键、动态参数名或无法解析的源码会导致证据不完整。未覆盖的声明允许使用默认值，不能推断类型的调用会列入人工复核。此检查不推断 launch 参数覆盖或设备约束。
+
+## 重复验收与发布
+
+将 `stability` 加入 checks，并按项目实际测量配置。以下命令、指标与限值仅作示例。
+
+```toml
+[settings.stability]
+inputs = ["src", "tests"]
+argv = ["{python}", "tests/measure.py", "{report}"]
+report = "measure.json"
+rounds = 3
+timeout = 120
+limits = { latency_ms = 50 }
+```
+
+每轮都从独立输入副本开始。测量程序需生成类似 `{"checks":{"ready":true},"metrics":{"latency_ms":12}}` 的新文件。每轮均核对布尔判据和有限指标上限，超时按单轮计算。重复启动不能验证单进程长期运行，持续负载和资源采样由测量程序实现。
+
+`--profile stability` 执行 quick、full 和稳定性检查，要求 full 必需项和 stability 完成。`--profile release` 汇总所有模式及必需项，并要求非空的 `required.release`。两者都需要 `--run-commands` 授权。发布模式只执行配置中指定的检查，不会自行上传发布包。

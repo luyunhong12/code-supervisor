@@ -59,5 +59,48 @@ def execute(argv, cwd, log, timeout=120, finding_codes=(1,)):
                 result.update(status="error", reason=f"超过 {timeout} 秒，已终止进程组")
     except OSError as exc:
         result.update(status="error", reason=str(exc))
+        if isinstance(exc, FileNotFoundError) and exc.filename == argv[0]:
+            result["missing_tool"] = argv[0]
     result["seconds"] = round(time.monotonic() - start, 3)
     return result
+
+
+def junit_result(path, result):
+    """校验本轮 JUnit 用例和退出码，保留原始执行错误。
+
+    Args:
+        path: 此次命令专用的新报告路径。
+        result: 待补充测试计数的命令结果。
+    """
+    from xml.etree import ElementTree
+
+    if result["status"] == "error":
+        return
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("未生成独立 JUnit 文件")
+        root = ElementTree.parse(path).getroot()
+        if root.tag not in {"testsuites", "testsuite"}:
+            raise ValueError("JUnit 根元素无效")
+        cases = root.findall(".//testcase")
+        skipped = sum(
+            case.find("skipped") is not None
+            or case.get("status") in {"notrun", "disabled"}
+            for case in cases
+        )
+        failures = sum(
+            case.find("failure") is not None or case.find("error") is not None
+            for case in cases
+        )
+        result.update(
+            tests=len(cases) - skipped,
+            tests_skipped=skipped,
+            tests_failed=failures,
+            junit=str(path),
+        )
+        if not cases or skipped:
+            raise ValueError("JUnit 用例为空或存在未执行项")
+        if bool(failures) != (result["status"] == "fail"):
+            raise ValueError("JUnit 失败记录与退出码不一致")
+    except (ElementTree.ParseError, OSError, ValueError) as exc:
+        result.update(status="error", reason=str(exc))

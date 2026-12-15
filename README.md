@@ -26,6 +26,8 @@ bash scripts/bootstrap.sh
 
 最后一条命令会按[示例配置](examples/python-demo/supervisor.toml)做快速检查。打开本次输出目录里的 **report.txt**，先看哪些项执行了，再看发现的问题。退出码 0 表示本次选定的检查通过，1 表示发现问题，2 表示执行出错或必需项未完成。需要程序读取或对比两次结果时，使用同目录下的 report.json。
 
+查看[工程检查范围与报告说明](docs/project-review.md)，了解工具诊断、工程快照、JUnit 证据、ROS 2 检查和稳定性验收。
+
 ## 平台与依赖
 
 **已验证平台**：Ubuntu 24.04，Node.js 24.18.0，Python 3.12，CMake 3.28，GCC/G++ 14，Doxygen 1.9。

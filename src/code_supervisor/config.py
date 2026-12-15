@@ -30,8 +30,20 @@ GENERATED_DIRS = {
 EXCLUDED = GENERATED_DIRS | {"vendor"}
 CPP_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
 CHECKS = {"python-docs", "black", "ruff", "cpp-docs"}
-PROFILE_ORDER = {"quick": 0, "full": 1, "deep": 2}
+PROFILE_ORDER = {"quick": 0, "full": 1, "deep": 2, "stability": 3, "release": 4}
 PROFILES = set(PROFILE_ORDER)
+
+
+def profile_selected(minimum, profile):
+    """稳定性专项单独运行，发布模式汇总各层。
+
+    Args:
+        minimum: 配置的最低检查模式。
+        profile: 本次运行模式。
+    """
+    if profile == "stability":
+        return minimum in {"quick", "full", "stability"}
+    return PROFILE_ORDER[minimum] <= PROFILE_ORDER[profile]
 
 
 def inside(root, name):
@@ -111,7 +123,7 @@ def load(root, config_path):
         validate_command(item, ids)
     required = cfg.setdefault("required", {})
     if not isinstance(required, dict) or set(required) - PROFILES:
-        raise ValueError("required 只支持 quick/full/deep")
+        raise ValueError("required 含未知模式")
     for names in required.values():
         if not isinstance(names, list) or any(
             not isinstance(n, str) or not n for n in names
@@ -205,27 +217,9 @@ def discover(root, cfg):
                 continue
             if any(fnmatch.fnmatch(rel.as_posix(), pat) for pat in cfg["exclude"]):
                 continue
-            if path.suffix in CPP_SUFFIXES:
-                found[rel.as_posix()] = "cpp"
-            elif path.suffix in {
-                ".js",
-                ".mjs",
-                ".cjs",
-                ".jsx",
-                ".vue",
-                ".ts",
-                ".tsx",
-                ".mts",
-                ".cts",
-            }:
-                found[rel.as_posix()] = "javascript"
-            elif path.suffix == ".py":
-                found[rel.as_posix()] = "python"
-            elif not path.suffix:
-                with path.open("rb") as stream:
-                    first = stream.readline(256)
-                if first.startswith(b"#!") and b"python" in first:
-                    found[rel.as_posix()] = "python"
+            language = source_language(path)
+            if language:
+                found[rel.as_posix()] = language
     return dict(sorted(found.items()))
 
 
@@ -242,3 +236,33 @@ def walk(folder):
             yield from walk(path)
         elif path.is_file():
             yield path
+
+
+def source_language(path):
+    """根据扩展名和无扩展名文件的解释器行识别语言。
+
+    Args:
+        path: 普通文件路径。
+    """
+    if path.suffix in CPP_SUFFIXES:
+        return "cpp"
+    elif path.suffix in {
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".jsx",
+        ".vue",
+        ".ts",
+        ".tsx",
+        ".mts",
+        ".cts",
+    }:
+        return "javascript"
+    elif path.suffix == ".py":
+        return "python"
+    elif not path.suffix:
+        with path.open("rb") as stream:
+            first = stream.readline(256)
+        if first.startswith(b"#!") and b"python" in first:
+            return "python"
+    return None

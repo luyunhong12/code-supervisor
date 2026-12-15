@@ -15,8 +15,12 @@ class CheckError(RuntimeError):
     """检查无法获得可靠证据时使用的错误。"""
 
 
+class MissingTool(CheckError):
+    """外部工具未找到，区别于运行过程中的其他错误。"""
+
+
 def tool(name):
-    """优先使用同一虚拟环境内的工具，随后查找 PATH 和独立工具目录。
+    """优先使用同一虚拟环境内的工具，随后查找独立工具目录和 PATH。
 
     Args:
         name: 待查找的工具可执行文件名。
@@ -24,16 +28,16 @@ def tool(name):
     local = Path(sys.executable).parent / name
     if local.is_file():
         return str(local)
-    resolved = shutil.which(name)
-    if resolved:
-        return resolved
     node = Path(__file__).resolve().parents[2] / ".tools/node_modules/.bin" / name
     if node.is_file():
         return str(node)
     bundled = Path(__file__).resolve().parents[2] / ".tools" / name
     if bundled.is_file():
         return str(bundled)
-    raise CheckError(f"缺少工具：{name}")
+    resolved = shutil.which(name)
+    if resolved:
+        return resolved
+    raise MissingTool(f"缺少工具：{name}")
 
 
 def run(argv, root, output, label, timeout=120, accepted=(0,)):

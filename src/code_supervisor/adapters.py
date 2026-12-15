@@ -2,9 +2,13 @@
 
 import importlib
 import math
+import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "ros2-parameters": ("ros", "ros_parameters", None, "full", False),
+    "stability": ("acceptance", "stability", None, "stability", True),
+    "ros2-packages": ("ros", "ros_packages", None, "full", False),
     "js-complexity": ("frontend_quality", "complexity", "javascript", "quick", True),
     "js-duplicates": ("frontend_quality", "duplicates", "javascript", "full", True),
     "js-coverage": ("frontend_quality", "coverage", "javascript", "full", True),
@@ -57,6 +61,9 @@ REGISTRY = {
 COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 OPTIONS = {
+    "ros2-parameters": {"source", "config", "node", "function"},
+    "stability": {"inputs", "argv", "report", "limits", "rounds"},
+    "ros2-packages": {"paths"},
     "js-complexity": {
         "max_params",
         "max_statements",
@@ -119,11 +126,25 @@ def validate_settings(settings):
     Args:
         settings: 按检查器名称索引的高级配置，原地校验但不执行检查。
     """
+    from .config import PROFILES
+
     if not isinstance(settings, dict) or set(settings) - set(REGISTRY):
         raise ValueError("settings 含未知高级检查")
     for name, options in settings.items():
         if not isinstance(options, dict) or set(options) - (COMMON | OPTIONS[name]):
             raise ValueError(f"{name} 含未知设置项")
+        if name == "stability" and (
+            type(options.get("rounds", 3)) is not int
+            or not 2 <= options.get("rounds", 3) <= 1000
+        ):
+            raise ValueError("stability.rounds 必须为 2 至 1000 的整数")
+        if name == "ros2-parameters":
+            for key in ("source", "config", "node", "function"):
+                value = options.get(
+                    key, "declare_parameter" if key == "function" else None
+                )
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"ros2-parameters.{key} 需要非空字符串")
         if name == "runtime-dependencies":
             if options.get("runner", "node") not in {"node", "report"}:
                 raise ValueError("runtime-dependencies.runner 无效")
@@ -198,7 +219,7 @@ def validate_settings(settings):
                 raise ValueError(
                     "documentation必须为配置路径到Markdown路径的非空字符串映射"
                 )
-        if options.get("profile", "full") not in {"quick", "full", "deep"}:
+        if options.get("profile", "full") not in PROFILES:
             raise ValueError(f"{name} profile 无效")
         for key in (
             "timeout",
@@ -281,15 +302,18 @@ def advanced_checks(root, cfg, files, output, profile, enabled):
         profile: 本次检查模式：quick、full 或 deep。
         enabled: 是否允许执行项目命令或需要授权的高级检查。
     """
-    from .config import PROFILE_ORDER as order
+    from .config import profile_selected
+
+    from .tasks import MissingTool
 
     results = []
     for name in cfg["checks"]:
         if name not in REGISTRY:
             continue
+        start = time.monotonic()
         module, function, language, default, executes = REGISTRY[name]
         options = dict(cfg.get("settings", {}).get(name, {}))
-        selected = order[options.get("profile", default)] <= order[profile]
+        selected = profile_selected(options.get("profile", default), profile)
         if not selected:
             result = dict(status="not-run", reason="不属于本次模式")
         elif language and language not in files.values():
@@ -315,6 +339,10 @@ def advanced_checks(root, cfg, files, output, profile, enabled):
                 result = callback(root, files, options, folder)
             except Exception as exc:
                 result = dict(status="error", reason=f"{type(exc).__name__}: {exc}")
+                if isinstance(exc, (MissingTool, ModuleNotFoundError)):
+                    result["missing_tool"] = str(exc)
+        if result["status"] not in {"not-run", "not-applicable"}:
+            result["seconds"] = round(time.monotonic() - start, 4)
         results.append(
             dict(result, id=name, selected=selected, configured_options=options)
         )
