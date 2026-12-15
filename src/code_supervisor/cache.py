@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -33,8 +34,17 @@ class CheckCache:
         """加载缓存元数据。"""
         if self.metadata_file.exists():
             try:
-                return json.loads(self.metadata_file.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
+                data = json.loads(self.metadata_file.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    return {}
+                return {
+                    key: entry
+                    for key, entry in data.items()
+                    if isinstance(entry, dict)
+                    and Path(key).name == key
+                    and key != "metadata"
+                }
+            except (ValueError, OSError):
                 return {}
         # 初始化元数据文件
         self.metadata_file.write_text("{}", encoding="utf-8")
@@ -99,8 +109,7 @@ class CheckCache:
         if not entry:
             return None
 
-        # 检查过期（使用 get() 方法避免 KeyError）
-        entry_ttl = entry.get("ttl_hours", 24)
+        entry_ttl = entry.get("ttl_hours")
         if self._is_expired(entry.get("timestamp"), entry_ttl):
             self._metadata.pop(cache_key, None)
             self._save_metadata()
@@ -113,8 +122,19 @@ class CheckCache:
             return None
 
         try:
-            return json.loads(cache_file.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+            if cache_file.is_symlink():
+                return None
+            data = cache_file.read_bytes()
+            if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
+                return None
+            result = json.loads(data)
+            if not isinstance(result, dict) or result.get("status", "pass") not in (
+                "pass",
+                "fail",
+            ):
+                return None
+            return result
+        except (ValueError, OSError):
             return None
 
     def set(self, cache_key: str, result: dict[str, Any], ttl_hours: int = 24) -> None:
@@ -127,16 +147,20 @@ class CheckCache:
         """
         cache_file = self.cache_dir / f"{cache_key}.json"
 
-        # 保存结果文件
-        cache_file.write_text(
-            json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        if result.get("status", "pass") not in ("pass", "fail"):
+            self.invalidate(cache_key)
+            return
+        data = json.dumps(
+            result, indent=2, ensure_ascii=False, allow_nan=False
+        ).encode()
+        cache_file.write_bytes(data)
 
         # 更新元数据
         self._metadata[cache_key] = {
             "timestamp": datetime.now().isoformat(),
             "ttl_hours": ttl_hours,
-            "size_bytes": cache_file.stat().st_size,
+            "size_bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
         }
         self._save_metadata()
 
@@ -164,6 +188,7 @@ class CheckCache:
             key
             for key, entry in self._metadata.items()
             if self._is_expired(entry.get("timestamp"), force_hours)
+            or self._is_expired(entry.get("timestamp"), entry.get("ttl_hours"))
         ]
 
         for key in expired_keys:
@@ -213,13 +238,18 @@ class CheckCache:
         Returns:
             是否过期
         """
-        if not timestamp_str:
+        if (
+            not timestamp_str
+            or type(hours) not in {int, float}
+            or not math.isfinite(hours)
+            or hours <= 0
+        ):
             return True
 
         try:
             timestamp = datetime.fromisoformat(timestamp_str)
             age_hours = (datetime.now() - timestamp).total_seconds() / 3600
-            return age_hours > hours
+            return age_hours < 0 or age_hours > hours
         except (ValueError, TypeError):
             return True
 

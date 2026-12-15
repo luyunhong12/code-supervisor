@@ -352,3 +352,46 @@ def test_missing_cache_config_uses_defaults(tmp_path):
     config = CacheConfig(tmp_path / "missing.toml")
     assert config.should_use_cache() is True
     assert config.ttl_hours == 24 and config.max_size_mb == 500
+
+
+@pytest.mark.parametrize("status", ["error", "not-run", "not-applicable", "unknown"])
+def test_failed_execution_invalidates_old_pass(cache, status):
+    """执行失败或未运行时旧结果也应失效。
+
+    Args:
+        cache: 临时缓存。
+        status: 不具备完成证据的状态。
+    """
+    cache.set("check", dict(status="pass"))
+    cache.set("check", dict(status=status))
+    assert CheckCache(cache.cache_dir).get("check") is None
+
+
+def test_modified_valid_json_is_not_reused(cache):
+    """同长度的合法 JSON 被替换也不能作为原结果复用。
+
+    Args:
+        cache: 临时缓存。
+    """
+    cache.set("check", dict(status="fail"))
+    file = cache.cache_dir / "check.json"
+    file.write_text(file.read_text().replace("fail", "pass"))
+    assert cache.get("check") is None
+
+
+def test_cache_clock_and_ttl(cache):
+    """拒绝未来时间并按短于强制清理时间的实际有效期清理。
+
+    Args:
+        cache: 临时缓存。
+    """
+    cache.set("future", dict(status="pass"))
+    cache._metadata["future"]["timestamp"] = (
+        datetime.now() + timedelta(hours=1)
+    ).isoformat()
+    assert cache.get("future") is None
+    cache.set("old", dict(status="pass"), ttl_hours=1)
+    cache._metadata["old"]["timestamp"] = (
+        datetime.now() - timedelta(hours=2)
+    ).isoformat()
+    assert cache.clear_expired() == 1

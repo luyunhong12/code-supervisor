@@ -31,6 +31,13 @@ def install_runner(monkeypatch, module, output, payload, code=0):
         calls.append((args, kwargs))
         for name, value in payload.items():
             path = output / name
+            # CTest 一次只写本轮指定的 JUnit，不能提前生成后续包的报告。
+            if (
+                "--output-junit" in args[0]
+                and path.suffix == ".xml"
+                and str(path) not in args[0]
+            ):
+                continue
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(value if isinstance(value, str) else json.dumps(value))
         log = output / "tool.log"
@@ -438,7 +445,7 @@ def test_ctest_protocol(tmp_path, monkeypatch, body, text, expected):
         assert (code, count) == (8, 1) and log == tmp_path / "tool.log"
         assert calls[0][1]["accepted"] == (0, 8)
         with pytest.raises(CheckError):
-            native.test_project(tmp_path, tmp_path, {}, tmp_path, "run")
+            native.test_project(tmp_path, tmp_path, {}, tmp_path, "second-run")
         assert calls[1][1]["accepted"] == (0,)
 
 

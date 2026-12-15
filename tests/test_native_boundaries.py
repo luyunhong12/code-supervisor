@@ -358,3 +358,17 @@ def test_ctest_timeout_is_not_a_kill(tmp_path, monkeypatch):
     install_runner(monkeypatch, native, tmp_path, {"mutant.xml": xml}, 8)
     with pytest.raises(CheckError, match="超时"):
         native.test_project(tmp_path, tmp_path, {}, tmp_path, "mutant", True)
+
+
+def test_ctest_old_report(tmp_path, monkeypatch):
+    """拒绝命令运行前已经存在的成功报告。
+
+    Args:
+        tmp_path: 临时构建目录。
+        monkeypatch: 模拟工具。
+    """
+    (tmp_path / "run.xml").write_text("<testsuite><testcase/></testsuite>")
+    calls = install_runner(monkeypatch, native, tmp_path, {})
+    with pytest.raises(CheckError, match="复用"):
+        native.test_project(tmp_path, tmp_path, {}, tmp_path, "run")
+    assert not calls

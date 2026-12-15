@@ -270,6 +270,8 @@ def test_project(work, build, options, output, label, accept_failure=False):
             sum(item["tests"] for item in summary.values()),
         )
     junit = output / (label + ".xml")
+    if junit.exists() or junit.is_symlink():
+        raise CheckError(f"拒绝复用已有 CTest 报告：{junit}")
     log, code = run(
         [
             tool("ctest"),
