@@ -182,6 +182,7 @@ def runtime_report(monkeypatch, change):
         "edge-source",
         "edge-empty",
         "duplicate-edge",
+        "false-external",
         "absolute",
         "outside",
     ],
@@ -226,6 +227,8 @@ def test_runtime_report_protocol(project, monkeypatch, case):
             data["edges"][0]["source"] = "missing.mjs"
         if case == "edge-empty":
             data["edges"][0]["target"] = ""
+        if case == "false-external":
+            data["edges"][0]["external"] = True
         if case == "duplicate-edge":
             data["edges"] *= 2
         if case == "absolute":
@@ -861,3 +864,17 @@ def test_unknown_business_type_rejected_before_execution(business):
         runtime.business_contracts(
             business, {"runner.py": "python"}, business_options(), business / "out"
         )
+
+
+def test_runtime_edges_across_scenarios(project):
+    """合并重复观察的依赖关系并保留场景及跨层判据。
+
+    Args:
+        project: 独立工程。
+    """
+    options = runtime_options()
+    options["scenarios"]["repeat"] = ["src/main.mjs", "plugin"]
+    result = runtime.runtime_dependencies(project, files(), options, project / "out")
+    (edge,) = result["runtime_edges"]
+    assert edge["source"] == "src/main.mjs" and edge["target"] == "src/plugin.mjs"
+    assert edge["allowed"] and edge["scenarios"] == ["load-plugin", "repeat"]

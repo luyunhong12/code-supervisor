@@ -123,6 +123,8 @@ def runtime_dependencies(root, files, options, output):
         "runtime-dependencies.runner 必须为 node 或 report",
     )
     findings, records, observed = [], [], set()
+    merged = {}
+    internal = set(selected) | {item["path"] for item in policy["modules"]}
     for index, (scenario, command) in enumerate(scenarios.items()):
         require(
             isinstance(scenario, str) and bool(scenario.strip()), "场景标识不能为空"
@@ -199,7 +201,12 @@ def runtime_dependencies(root, files, options, output):
             token = (edge["source"], target, edge["external"])
             require(token not in unique, "动态依赖边重复")
             unique.add(token)
-            if not edge["external"]:
+            if edge["external"]:
+                require(
+                    target not in internal and target not in graph,
+                    "内部模块不能标为外部依赖",
+                )
+            else:
                 canonical(work, target)
                 require(target in graph, "内部依赖目标缺少观察证据")
             graph[edge["source"]].append(
@@ -215,6 +222,11 @@ def runtime_dependencies(root, files, options, output):
             {"modules": [dict(source=n, dependencies=v) for n, v in graph.items()]},
             policy,
         )
+        for edge in evidence["edges"]:
+            key = (edge["source"], edge["target"], edge["target_layer"])
+            merged.setdefault(key, dict(edge, scenarios=[]))["scenarios"].append(
+                scenario
+            )
         findings.extend(current)
         observed.update(set(modules) & set(selected))
         records.append(
@@ -231,6 +243,7 @@ def runtime_dependencies(root, files, options, output):
         findings=findings,
         evidence=save(output, "runtime-dependencies", records),
         observed=sorted(observed),
+        runtime_edges=list(merged.values()),
         policy_sha256=digest,
         scope="仅验证声明场景中的实际模块解析边；Node 内置收集器限当前进程，子进程/Worker 需提供完整报告接入口。未执行路径不作保证。",
     )
