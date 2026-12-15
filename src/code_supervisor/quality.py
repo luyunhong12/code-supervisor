@@ -3,6 +3,7 @@
 import ast
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -22,6 +23,10 @@ def setup_parsers():
     from tree_sitter_language_pack import configure, PackConfig
 
     cache = Path(__file__).resolve().parents[2] / ".tools/parsers"
+    if not cache.is_dir() and os.environ.get("SUPERVISOR_PARSER_CACHE"):
+        cache = Path(os.environ["SUPERVISOR_PARSER_CACHE"])
+        if not cache.is_absolute() or not cache.is_dir():
+            raise CheckError("隔离解析器缓存目录无效")
     if cache.is_dir():
         configure(PackConfig(cache_dir=str(cache)))
 

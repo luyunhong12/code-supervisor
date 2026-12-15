@@ -178,6 +178,7 @@ def clean_python_env(root):
     paths = [str(root), str(root / "src")]
     # 只继承检测工具路径，不把原项目源码加入副本的 Python 导入路径。
     tools_root = Path(__file__).resolve().parents[2] / ".tools"
+    parser_cache = tools_root / "parsers"
     tool_paths = [str(tools_root / "node_modules/.bin"), str(tools_root)]
     search_path = os.pathsep.join(
         [
@@ -190,6 +191,11 @@ def clean_python_env(root):
         "env",
         "PYTHONPATH=" + os.pathsep.join(paths),
         "PATH=" + search_path,
+        *(
+            [f"SUPERVISOR_PARSER_CACHE={parser_cache.resolve()}"]
+            if parser_cache.is_dir()
+            else []
+        ),
         "PYTHONDONTWRITEBYTECODE=1",
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1",
     ]

@@ -278,3 +278,35 @@ def test_mutation_order_preserves_collection(monkeypatch):
     monkeypatch.setenv("SUPERVISOR_MUTATION_FILE", "src/code_supervisor/quality.py")
     hook(items)
     assert items == [original[1], original[2], original[3], original[0]]
+
+
+def test_parser_cache_in_isolated_checkout(tmp_path, monkeypatch):
+    """隔离副本沿用工具解析器缓存，源码搜索路径仅指向本轮副本。
+
+    Args:
+        tmp_path: 模拟宿主工具目录和隔离工程。
+        monkeypatch: 替换模块位置及解析器配置入口。
+    """
+    from code_supervisor import tasks
+    import tree_sitter_language_pack
+
+    cache = tmp_path / "host/.tools/parsers"
+    cache.mkdir(parents=True)
+    work = tmp_path / "work"
+    monkeypatch.setattr(
+        tasks, "__file__", str(tmp_path / "host/src/code_supervisor/tasks.py")
+    )
+    monkeypatch.setattr(
+        quality, "__file__", str(work / "src/code_supervisor/quality.py")
+    )
+    env = dict(arg.split("=", 1) for arg in tasks.clean_python_env(work)[1:])
+    assert env["SUPERVISOR_PARSER_CACHE"] == str(cache)
+    assert str(cache.parent.parent) not in env["PYTHONPATH"]
+    monkeypatch.setenv("SUPERVISOR_PARSER_CACHE", env["SUPERVISOR_PARSER_CACHE"])
+    seen = []
+    monkeypatch.setattr(tree_sitter_language_pack, "configure", seen.append)
+    quality.setup_parsers()
+    assert seen[0].cache_dir == str(cache)
+    monkeypatch.setenv("SUPERVISOR_PARSER_CACHE", "missing")
+    with pytest.raises(CheckError, match="缓存目录无效"):
+        quality.setup_parsers()
