@@ -3,6 +3,7 @@
 from collections import Counter
 import fnmatch
 import hashlib
+from operator import itemgetter
 
 from .adapters import REGISTRY
 from .config import CHECKS, EXCLUDED, source_language
@@ -51,6 +52,7 @@ def project_inventory(root, cfg, files, output):
         output: 本次独立证据目录。
     """
     hashes, omitted, excluded, other, packages, builds = {}, [], [], [], [], []
+    groups = {}
     languages = set(files.values())
     stack = [root]
     while stack:
@@ -76,6 +78,8 @@ def project_inventory(root, cfg, files, output):
                         excluded.append(name)
                     else:
                         omitted.append(name)
+                        directory = name.split("/", 1)[0] if "/" in name else "."
+                        groups.setdefault((directory, language), []).append(name)
             elif (
                 path.suffix.lower() not in INPUTS
                 and path.name not in BUILD
@@ -95,6 +99,15 @@ def project_inventory(root, cfg, files, output):
         build_files=sorted(builds),
         input_hashes=hashes,
         outside_source=sorted(omitted),
+        scope_gaps=[
+            dict(
+                directory=directory,
+                language=language,
+                count=len(paths),
+                example=min(paths),
+            )
+            for (directory, language), paths in sorted(groups.items())
+        ],
         excluded=sorted(excluded),
         unclassified=sorted(other),
     )
@@ -191,6 +204,19 @@ def summary_lines(report):
                 else "无可用分母"
             )
             lines.append(f"{label} {metric['covered']}/{metric['total']}  {rate}")
+    gaps = inventory.get("scope_gaps", [])
+    if gaps:
+        lines.append(
+            "源码遗漏提示：核对以下文件归属，将应检查的路径加入 source 后用 --strict-scope 复查。"
+        )
+        for gap in sorted(gaps, key=itemgetter("count"), reverse=True)[:10]:
+            lines.append(
+                f"范围外 {gap['directory']!r}  {gap['language']} {gap['count']} 个，例 {gap['example']!r}"
+            )
+        if len(gaps) > 10:
+            lines.append(
+                f"其余 {len(gaps) - 10} 组见 report.json 的 inventory.scope_gaps"
+            )
     for status, label in (
         ("pass", "通过"),
         ("fail", "发现问题"),

@@ -375,3 +375,29 @@ def test_coverage_denominators():
     data = completeness(dict(checks=[], commands=[dict(id="a"), dict(id="b")]), report)
     assert data["coverage"]["configured_checks"] == dict(covered=1, total=2, percent=50)
     assert data["coverage"]["source_files"]["percent"] is None
+
+
+def test_scope_groups(tmp_path, monkeypatch, capsys):
+    """按目录和语言汇总范围外文件，排除显式忽略项。
+
+    Args:
+        tmp_path: 工程目录。
+        monkeypatch: 命令行替换器。
+        capsys: 标准输出捕获器。
+    """
+    (tmp_path / "main.py").write_text('"""模块。"""')
+    (tmp_path / "other").mkdir()
+    for name in ["test.py", "other/a.cpp", "other/b.h", "other/skip.cpp", "other/x.py"]:
+        (tmp_path / name).touch()
+    code, report = review(
+        tmp_path,
+        monkeypatch,
+        'version=1\nsource=["main.py"]\nchecks=["python-docs"]\nexclude=["other/skip.cpp"]',
+    )
+    assert code == 0
+    assert report["inventory"]["scope_gaps"] == [
+        dict(directory=".", language="python", count=1, example="test.py"),
+        dict(directory="other", language="cpp", count=2, example="other/a.cpp"),
+        dict(directory="other", language="python", count=1, example="other/x.py"),
+    ]
+    assert "范围外 'other'  cpp 2 个" in capsys.readouterr().out
