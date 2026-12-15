@@ -100,3 +100,33 @@ def test_invalid(tmp_path, change):
     item = package(tmp_path / "a")
     with pytest.raises(ValueError):
         validate(dict(directory="external", packages=[dict(item, **change)]))
+
+
+def test_source_scope(tmp_path):
+    """包内多层源码可追溯，散落在顶层的源码必须报告。
+
+    Args:
+        tmp_path: 项目目录。
+    """
+    from code_supervisor.vendor_audit import audit
+
+    folder = tmp_path / "external/lib"
+    item = package(folder)
+    (folder / "src").mkdir()
+    (folder / "src/main.py").touch()
+    item["sha256"] = digest(folder)["sha256"]
+    (folder.parent / "loose.cpp").touch()
+    (folder.parent / "README.md").touch()
+    result = audit(
+        tmp_path,
+        {"external/lib/core.c": "cpp"},
+        dict(directory="external", packages=[item]),
+        tmp_path,
+    )
+    assert result["status"] == "fail"
+    assert [row["rule"] for row in result["findings"]] == ["VENDOR-LOOSE"]
+    assert result["vendor_sources"] == {
+        "external/lib/core.c": "cpp",
+        "external/lib/src/main.py": "python",
+    }
+    assert result["vendor_outside_source"] == ["external/lib/src/main.py"]

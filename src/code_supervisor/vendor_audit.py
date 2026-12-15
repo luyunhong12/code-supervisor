@@ -6,15 +6,16 @@ import re
 from urllib.parse import urlsplit
 
 from .checks import finding
-from .config import inside
+from .config import inside, source_language
 from .tasks import save
 
 
-def digest(folder):
+def digest(folder, sources=None):
     """计算有序相对路径与文件内容的 SHA-256 摘要，不跟随符号链接。
 
     Args:
         folder: 一个依赖的完整源码目录。
+        sources: 可选输出映射，记录参与摘要的可识别源码和语言。
     """
     if folder.is_symlink() or not folder.is_dir():
         raise ValueError("第三方依赖需要真实目录")
@@ -34,6 +35,8 @@ def digest(folder):
         raise ValueError("依赖目录为空")
     result = hashlib.sha256()
     for path in sorted(files):
+        if sources is not None and (language := source_language(path)):
+            sources[path.relative_to(folder).as_posix()] = language
         name = path.relative_to(folder).as_posix().encode()
         result.update(len(name).to_bytes(8, "big"))
         result.update(name)
@@ -117,6 +120,17 @@ def audit(root, files, options, output):
     issues = []
     records = []
     versions = {}
+    registered = {}
+    for child in sorted(folder.iterdir()):
+        if not child.is_symlink() and child.is_file() and source_language(child):
+            issues.append(
+                finding(
+                    child.relative_to(root).as_posix(),
+                    1,
+                    "VENDOR-LOOSE",
+                    "依赖根目录的源码未纳入任何包摘要",
+                )
+            )
     for child in sorted(actual - expected):
         issues.append(
             finding(str(Path(name) / child), 1, "VENDOR-UNKNOWN", "第三方目录未登记")
@@ -132,8 +146,10 @@ def audit(root, files, options, output):
         if not path.exists():
             issues.append(finding(rel, 1, "VENDOR-MISSING", "清单中的依赖目录不存在"))
             continue
-        observed = digest(path)
-        records.append(dict(expected=package, observed=observed))
+        sources = {}
+        observed = digest(path, sources)
+        registered.update({f"{rel}/{file}": lang for file, lang in sources.items()})
+        records.append(dict(expected=package, observed=observed, sources=sources))
         if observed["sha256"] != package["sha256"].lower():
             issues.append(
                 finding(rel, 1, "VENDOR-DRIFT", "目录路径或文件内容与登记摘要不同")
@@ -145,5 +161,7 @@ def audit(root, files, options, output):
         status="fail" if issues else "pass",
         findings=issues,
         evidence=save(output, "vendor", records),
+        vendor_sources=registered,
+        vendor_outside_source=sorted(registered.keys() - files.keys()),
         scope="离线核对直接子目录和锁定摘要，来源、版本及许可证名称为人工声明，未查询漏洞或验证上游真实性",
     )

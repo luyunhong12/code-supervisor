@@ -181,3 +181,7 @@ resource-monitor 的主进程模式支持同时设置 min_threads、min_thread_s
 ## 第四十轮验证
 
 新增 risk-summary.txt 和 report.json 的 project_risk 分类。真实工程原始副本 deep 检查 17 项通过、1 项发现问题，2 条 P2 参数说明问题、22 条 P3 人工复核项，另有 22 个范围外源码文件。独立四线程读文件样例约 120 秒采样 479 次，首尾各 20 次采样的 RSS、线程和文件描述符中位数增量均为零，未覆盖长期生产负载。
+
+## 第四十一轮验证
+
+third-party 在摘要证据中保存包内源码路径和语言，分别列出 vendor_sources 和未选入普通源码检查的 vendor_outside_source。根目录散落的未登记源码产生 VENDOR-LOOSE。副本实测识别一个包中的 22 个源码文件，以本地快照建立试验基线，仅验证登记流程，未认证上游来源或排除代码缺陷。
