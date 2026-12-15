@@ -18,8 +18,12 @@ for demo in python-demo cpp-demo contracts-demo frontend-demo; do
     elif [[ "$demo" == frontend-demo ]]; then
         ln -s "$root/examples/frontend-demo/node_modules" "$work/$demo/node_modules"
     fi
+    scope=()
+    if [[ "$demo" == python-demo || "$demo" == cpp-demo ]]; then
+        scope=(--strict-scope)
+    fi
     code=0
-    .venv/bin/supervisor check "$work/$demo" --profile deep --run-commands --output "$out/$demo" > "$out/$demo.log" 2>&1 || code=$?
+    .venv/bin/supervisor check "$work/$demo" --profile deep "${scope[@]}" --run-commands --output "$out/$demo" > "$out/$demo.log" 2>&1 || code=$?
     printf '%s\t%s\n' "$demo" "$code" | tee -a "$out/results.tsv"
     if (( code != 0 )); then
         tail -n 12 "$out/$demo.log"
