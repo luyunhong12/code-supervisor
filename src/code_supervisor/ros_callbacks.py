@@ -1,13 +1,34 @@
 """追踪 ROS 2 注册点可达的阻塞操作和跨回调字段冲突。"""
 
 import ast
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 
 from .call_index import CppIndex, PythonIndex
 from .checks import finding
 from .ros_graph import sources
 from .tasks import CheckError, save
 from .translation import preprocess
+
+
+def unresolved_kind(target):
+    """按调用表达式形态归类，不推断库归属或安全性。
+
+    Args:
+        target: 未定位实现的调用名称。
+    """
+    if target == "<动态调用>":
+        return "dynamic"
+    if target.startswith("<重新绑定>."):
+        return "rebound"
+    if target.removeprefix("::").startswith("std::"):
+        return "std-qualified"
+    if target.startswith("RCLCPP_"):
+        return "ros-macro-like"
+    if "." in target or "->" in target:
+        return "attribute"
+    if "::" in target:
+        return "qualified"
+    return "simple"
 
 
 def protections(guards, locks):
@@ -50,7 +71,9 @@ def trace(index, entry, record, fields, locks):
                     (callee, [*chain, site], held | protections(guards, locks))
                 )
             else:
-                record["unresolved"].append(site)
+                record["unresolved"].append(
+                    dict(site, category=unresolved_kind(target), via=chain)
+                )
         for file, owner, attr, line, write, guards in accesses:
             fields[owner if isinstance(owner, str) else (file, owner), attr].append(
                 (registration, line, write, held | protections(guards, locks), file)
@@ -177,7 +200,10 @@ def callbacks(root, files, options, output):
     manual.extend(shared_reviews(fields))
     resolved = sum(len(row["resolved"]) for row in records)
     blocked = sum(len(row["blocking"] or []) for row in records)
-    unresolved = sum(len(row["unresolved"]) for row in records)
+    sites = [site for row in records for site in row["unresolved"]]
+    unresolved = len(sites)
+    categories = Counter(site["category"] for site in sites)
+    locations = {(site["file"], site["line"], site["target"]) for site in sites}
     return dict(
         status="error" if errors else "fail" if issues else "pass",
         findings=issues,
@@ -188,5 +214,7 @@ def callbacks(root, files, options, output):
         languages=cpp.languages,
         compilation=compilation,
         calls=dict(resolved=resolved, blocking=blocked, unresolved=unresolved),
-        scope=f"共 {len(records)} 个回调注册点，{resolved} 个已展开调用，{blocked} 个潜在阻塞点，{unresolved} 个未展开调用（含外部库），仅跟踪可静态定位的实现，不推断宏、动态分派和执行器调度",
+        unresolved_categories=dict(sorted(categories.items())),
+        unresolved_locations=len(locations),
+        scope=f"共 {len(records)} 个回调注册点，{resolved} 个已展开调用，{blocked} 个潜在阻塞点，{unresolved} 个未展开调用（含外部库，按文件、行和目标去重后 {len(locations)} 处），仅跟踪可静态定位的实现，不推断宏、动态分派和执行器调度",
     )

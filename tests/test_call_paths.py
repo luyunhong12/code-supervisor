@@ -545,3 +545,75 @@ def test_dynamic_call_review(tmp_path, call):
     assert review_item["rule"] == "ROS-DYNAMIC" and review_item["line"] == 2
     assert "node.py:3" in review_item["reason"]
     assert row["calls"]["unresolved"] >= 1
+
+
+@pytest.mark.parametrize(
+    "binding", ["getattr(self,'tick')", "lambda:getattr(self,'tick')()"]
+)
+def test_constant_getattr(tmp_path, binding):
+    """静态展开常量方法名，定位内部阻塞调用。
+
+    Args:
+        tmp_path: 测试目录。
+        binding: 直接注册或匿名回调内调用。
+    """
+    row = review(
+        tmp_path,
+        {
+            "node.py": f"class N:\n def tick(self): time.sleep(1)\n def start(self): self.create_timer(1,{binding})"
+        },
+    )
+    assert row["status"] == "fail", row
+    assert row["findings"][0]["line"] == 2
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["getattr=lookup", "from helpers import getattr", "def getattr(obj,name): pass"],
+)
+def test_shadowed_getattr(tmp_path, prefix):
+    """同名函数或变量遮蔽内置查找时保留不确定状态。
+
+    Args:
+        tmp_path: 临时目录。
+        prefix: 遮蔽声明。
+    """
+    row = review(
+        tmp_path,
+        {
+            "node.py": prefix
+            + "\nclass N:\n def tick(self): pass\n def start(self): self.create_timer(1,getattr(self,'tick'))"
+        },
+    )
+    assert row["status"] == "error"
+
+
+def test_unresolved_categories(tmp_path):
+    """按注册点保留路径，另按文件、行和目标去重。
+
+    Args:
+        tmp_path: 临时目录。
+    """
+    row = review(
+        tmp_path,
+        {
+            "n.cpp": "void work(){ std::move(x); p->run(); Clock::now(); f(); RCLCPP_INFO(x); } void tick(){work();} void start(){create_wall_timer(t,tick);create_wall_timer(t,tick);}"
+        },
+    )
+    assert row["calls"]["unresolved"] == 10 and row["unresolved_locations"] == 5
+    assert row["unresolved_categories"] == {
+        key: 2
+        for key in [
+            "std-qualified",
+            "attribute",
+            "qualified",
+            "simple",
+            "ros-macro-like",
+        ]
+    }
+    reports = json.loads((tmp_path / "ros2-callbacks/callbacks.json").read_text())
+    assert all(
+        site["via"][0]["target"] == "work"
+        for item in reports
+        for site in item["unresolved"]
+    )

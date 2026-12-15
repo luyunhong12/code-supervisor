@@ -123,6 +123,42 @@ class PythonIndex:
             target = aliases[0]
         return target, None
 
+    def builtin_getattr(self, expr):
+        """只接受未见同名绑定且方法名为常量的当前实例查找。
+
+        Args:
+            expr: 可能用于取得回调的调用表达式。
+        """
+        if (
+            not isinstance(expr.func, ast.Name)
+            or expr.func.id != "getattr"
+            or len(expr.args) != 2
+            or expr.keywords
+        ):
+            return None
+        obj, name = expr.args
+        if (
+            not isinstance(obj, ast.Name)
+            or obj.id not in {"self", "cls"}
+            or not isinstance(name, ast.Constant)
+            or not isinstance(name.value, str)
+            or not name.value.isidentifier()
+        ):
+            return None
+        scope = enclosing(expr, self.parents, SCOPES)
+        while scope:
+            key = (scope, "getattr")
+            if key in self.assigned or key in self.functions or key in self.imports:
+                return None
+            if isinstance(scope, (*FUNCTIONS, ast.Lambda)) and any(
+                arg.arg == "getattr"
+                for arg in ast.walk(scope.args)
+                if isinstance(arg, ast.arg)
+            ):
+                return None
+            scope = enclosing(scope, self.parents, SCOPES)
+        return f"{obj.id}.{name.value}"
+
     def resolve(self, path, expr):
         """返回展开别名后的调用名和唯一可达定义。
 
@@ -132,9 +168,12 @@ class PythonIndex:
         """
         if isinstance(expr, ast.Lambda):
             return "lambda", (path, expr)
-        if not isinstance(expr, (ast.Name, ast.Attribute)):
-            return "<动态调用>", None
-        target = ast.unparse(expr)
+        if isinstance(expr, (ast.Name, ast.Attribute)):
+            target = ast.unparse(expr)
+        else:
+            target = self.builtin_getattr(expr) if isinstance(expr, ast.Call) else None
+            if not target:
+                return "<动态调用>", None
         head, _, tail = target.partition(".")
         if head in {"self", "cls"}:
             owner = enclosing(expr, self.parents, ast.ClassDef)
