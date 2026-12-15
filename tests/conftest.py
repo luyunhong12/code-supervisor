@@ -1,5 +1,24 @@
 """优先执行快速规则测试，减少变异失败后无必要的工具链运行。"""
 
+import os
+from pathlib import Path
+from types import ModuleType
+
+
+def references_target(module, target):
+    """识别测试模块直接导入的目标模块和函数，未知时保持原调度。
+
+    Args:
+        module: 已收集的测试模块。
+        target: 当前变异的模块限定名。
+    """
+    for value in vars(module).values():
+        if isinstance(value, ModuleType) and value.__name__ == target:
+            return True
+        if callable(value) and getattr(value, "__module__", None) == target:
+            return True
+    return False
+
 
 def pytest_collection_modifyitems(items):
     """仅调整执行顺序，保留全部已收集测试。
@@ -8,6 +27,26 @@ def pytest_collection_modifyitems(items):
         items: pytest 已收集的测试列表，原地稳定排序。
     """
     items.sort(key=integration_priority)
+    name = os.environ.get("SUPERVISOR_MUTATION_FILE")
+    if not name:
+        return
+    target = (
+        Path(name.removeprefix("src/")).with_suffix("").as_posix().replace("/", ".")
+    )
+    priorities = {}
+    for item in items:
+        if item.module not in priorities:
+            priorities[item.module] = not references_target(item.module, target)
+
+    def priority(item):
+        """按已收集模块的直接引用关系排序。
+
+        Args:
+            item: 当前测试项。
+        """
+        return priorities[item.module]
+
+    items.sort(key=priority)
 
 
 def integration_priority(item):

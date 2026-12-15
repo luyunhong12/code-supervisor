@@ -219,7 +219,7 @@ def mutator(root, files, options, output):
     from .process import execute
 
     work, names, coverage = measure(root, files, options, output)
-    command = clean_python_env(work) + [
+    pytest_command = [
         sys.executable,
         "-m",
         "pytest",
@@ -229,11 +229,17 @@ def mutator(root, files, options, output):
         *options["pytest_args"],
     ]
     outcomes = []
+    journal = output / "mutator-progress.jsonl"
+    journal.touch(exist_ok=False)
     budget = options.get("max_mutants", 100)
     executed = 0
     for name in names:
         path = work / name
         original = path.read_bytes()
+        command = clean_python_env(work) + [
+            f"SUPERVISOR_MUTATION_FILE={name}",
+            *pytest_command,
+        ]
         sites = sites_in_file(original.decode(), path, work, name)
         # coverage 将多行表达式归到语句首行；用同一映射匹配变异位置。
         line_parser = PythonParser(text=original.decode(), filename=str(path))
@@ -281,7 +287,8 @@ def mutator(root, files, options, output):
                     finally:
                         path.write_bytes(original)
             outcomes.append(record)
-            save(output, "mutator", outcomes)
+            with journal.open("a", encoding="utf-8") as stream:
+                print(json.dumps(record, ensure_ascii=False), file=stream)
     issues = [
         finding(r["file"], r["line"], "MUTATION", r["outcome"])
         for r in outcomes
@@ -296,6 +303,7 @@ def mutator(root, files, options, output):
         executed=executed,
         budget=budget,
         completed=sum(r["outcome"] in {"killed", "survived"} for r in outcomes),
+        progress=str(journal),
         evidence=save(output, "mutator", outcomes),
         reason="无已执行变异或仍有预算/执行错误" if incomplete else "",
         scope="原版 mutator 位置和替换规则；独立执行器采用更严格超时/错误分类，等价变异需审查",

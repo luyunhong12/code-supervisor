@@ -215,6 +215,7 @@ def test_mutator_classification_and_restoration(
         """
         assert path.read_bytes() == original.replace(b"+", b"-")
         assert kwargs == {"finding_codes": [1]}
+        assert "SUPERVISOR_MUTATION_FILE=a.py" in args[0]
         if status == "error":
             return dict(
                 status=status, reason="超过 1 秒", seconds=1.01, log=str(args[2])
@@ -233,6 +234,10 @@ def test_mutator_classification_and_restoration(
     assert result["status"] == expected
     records = json.loads((tmp_path / "mutator.json").read_text())
     assert [row["outcome"] for row in records] == outcomes
+    assert [
+        json.loads(line)
+        for line in (tmp_path / "mutator-progress.jsonl").read_text().splitlines()
+    ] == records
     assert result["completed"] == sum(v in {"killed", "survived"} for v in outcomes)
     assert result["budget"] == budget
     if status == "error":
@@ -247,3 +252,29 @@ def test_mutator_classification_and_restoration(
     assert [x["message"] for x in result["findings"]] == [
         value for value in outcomes if value in {"survived", "uncovered"}
     ]
+
+
+def test_mutation_order_preserves_collection(monkeypatch):
+    """优先执行直接引用目标的测试，保持同组顺序并保留全部用例。
+
+    Args:
+        monkeypatch: 仅在本例声明目标文件。
+    """
+    from pathlib import Path
+    from types import ModuleType
+    import runpy
+
+    hook = runpy.run_path(str(Path(__file__).with_name("conftest.py")))[
+        "pytest_collection_modifyitems"
+    ]
+    direct, indirect, unrelated = [ModuleType(name) for name in ("a", "b", "c")]
+    direct.module = quality
+    indirect.function = quality.measure
+    items = [
+        SimpleNamespace(module=module, path=Path("test_demo.py"))
+        for module in (unrelated, direct, indirect, direct)
+    ]
+    original = list(items)
+    monkeypatch.setenv("SUPERVISOR_MUTATION_FILE", "src/code_supervisor/quality.py")
+    hook(items)
+    assert items == [original[1], original[2], original[3], original[0]]
