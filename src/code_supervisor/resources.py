@@ -38,23 +38,90 @@ def read_sample(pid):
     )
 
 
+def group_members(leader):
+    """枚举本轮独立进程组中的存活成员。
+
+    Args:
+        leader: 进程组长的编号。
+    """
+    for path in Path("/proc").iterdir():
+        if not path.name.isdigit():
+            continue
+        pid = int(path.name)
+        try:
+            if os.getpgid(pid) != leader:
+                continue
+            fields = (path / "stat").read_bytes().rsplit(b") ", 1)[1].split()
+            if fields[0] not in {b"Z", b"X"} and int(fields[2]) == leader:
+                yield pid, int(fields[19])
+        except ProcessLookupError:
+            continue
+        except FileNotFoundError:
+            continue
+
+
+def group_sample(leader, previous):
+    """聚合同一进程组内的资源，按进程身份累计非负 CPU 增量。
+
+    Args:
+        leader: 本轮命令的进程组编号。
+        previous: 上一周期成员的累计 CPU 秒数。
+    """
+    current = {}
+    totals = dict(rss_mib=0.0, threads=0, open_fds=0)
+    members = []
+    delta = 0.0
+    for pid, birth in group_members(leader):
+        try:
+            cpu, values = read_sample(pid)
+        except (FileNotFoundError, ProcessLookupError, KeyError):
+            if pid == leader or (pid, birth) in group_members(leader):
+                raise
+            continue
+        key = (pid, birth)
+        current[key] = cpu
+        change = max(0, cpu - previous.get(key, 0))
+        delta += change
+        members.append(dict(pid=pid, start_ticks=birth, cpu_seconds=change, **values))
+        for metric, value in values.items():
+            totals[metric] += value
+    if not any(pid == leader for pid, _ in current):
+        raise ProcessLookupError("未获取主进程采样")
+    totals["processes"] = len(current)
+    return current, delta, totals, members
+
+
 class Monitor:
     """按固定间隔采样，逐条落盘并保留峰值。"""
 
-    def __init__(self, output, interval):
+    def __init__(self, output, interval, group=False):
         """设置本轮独立的采样路径和间隔。
 
         Args:
             output: 证据目录。
             interval: 采样周期秒数。
+            group: 是否汇总同组子进程。
         """
         self.path = output / "resources.jsonl"
         self.interval = interval
+        self.group = group
         self.count = 0
         self.duration = 0.0
         self.peaks = {}
 
     def wait(self, proc, timeout):
+        """主进程结束后核对同组残留，异常由命令执行器统一清理。
+
+        Args:
+            proc: 由执行器新建的进程组长。
+            timeout: 运行时限。
+        """
+        code = self.collect(proc, timeout)
+        if self.group and any(group_members(proc.pid)):
+            raise CheckError("主进程退出后同组仍有活动进程，要求命令负责等待子进程")
+        return code
+
+    def collect(self, proc, timeout):
         """监测到主进程退出，累计等待受原命令超时约束。
 
         Args:
@@ -63,6 +130,8 @@ class Monitor:
         """
         start = previous = time.monotonic()
         last_cpu = 0.0
+        prior = {}
+        members = []
         with self.path.open("x", encoding="utf-8") as stream:
             while True:
                 remaining = timeout - (time.monotonic() - start)
@@ -74,7 +143,11 @@ class Monitor:
                     if remaining <= self.interval:
                         raise subprocess.TimeoutExpired(proc.args, timeout) from None
                 try:
-                    cpu, values = read_sample(proc.pid)
+                    if self.group:
+                        prior, delta, values, members = group_sample(proc.pid, prior)
+                        cpu = last_cpu + delta
+                    else:
+                        cpu, values = read_sample(proc.pid)
                 except (OSError, ValueError, IndexError, KeyError) as exc:
                     # Linux 退出时可能先释放内存映射，再允许父进程回收。
                     grace = min(0.05, max(0, timeout - (time.monotonic() - start)))
@@ -89,8 +162,11 @@ class Monitor:
                 self.count += 1
                 for key, value in values.items():
                     self.peaks[key] = max(value, self.peaks.get(key, value))
+                record = dict(seconds=self.duration, **values)
+                if self.group:
+                    record["members"] = members
                 print(
-                    json.dumps(dict(seconds=self.duration, **values)),
+                    json.dumps(record),
                     file=stream,
                     flush=True,
                 )
@@ -128,7 +204,7 @@ def growth_summary(path, limits, window):
 
 
 def monitor(root, files, options, output):
-    """在新副本中测量单进程的资源峰值，短跑或缺少采样不能通过。
+    """在新副本中测量命令的资源峰值，短跑或缺少采样不能通过。
 
     Args:
         root: 目标工程根目录。
@@ -140,7 +216,8 @@ def monitor(root, files, options, output):
         raise CheckError("资源采样需要 Linux procfs")
     work = snapshot(root, output, options)
     command = argv(options, "argv", {"{workspace}": str(work)})
-    tracker = Monitor(output, options.get("interval_ms", 500) / 1000)
+    group = options.get("process_group", False)
+    tracker = Monitor(output, options.get("interval_ms", 500) / 1000, group)
     result = execute(
         command,
         work,
@@ -150,17 +227,24 @@ def monitor(root, files, options, output):
         monitor=tracker,
     )
     result.update(
+        process_group=group,
         samples=tracker.count,
         peaks=tracker.peaks,
         evidence=str(tracker.path),
         sampled_seconds=tracker.duration,
-        scope="仅测量本轮主进程的采样峰值，CPU 百分比以单核为 100%，不含子进程和采样间隙的瞬时尖峰",
+        scope=(
+            "本轮进程组采样总量，RSS 可能重复计算共享页，CPU 以单核为 100%，不含已脱组或采样间隙内结束的进程"
+            if group
+            else "仅测量本轮主进程的采样峰值，CPU 百分比以单核为 100%，不含子进程和采样间隙的瞬时尖峰"
+        ),
     )
     if result["status"] != "pass":
         result.setdefault("reason", f"命令退出码 {result.get('returncode')}")
         return result
     if tracker.count < 2 or tracker.duration < options["min_seconds"]:
         return dict(result, status="error", reason="采样不足两次或未达到最短观测时长")
+    if group and tracker.peaks["processes"] < options.get("min_processes", 1):
+        return dict(result, status="error", reason="采样未达到指定并发进程数量")
     issues = []
     for key, limit in options["limits"].items():
         value = tracker.peaks[key]

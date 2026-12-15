@@ -274,3 +274,9 @@ rules = [
   {path = "node.mode", type = "string", choices = ["slow", "fast"]}
 ]
 ```
+
+## 多进程稳定性采样
+
+在已有的 settings.resource-monitor 中设置 `process_group = true`，检查器会对本次命令的新进程组采样。可设置 `min_processes = 2` 要求至少一次同时观测到两个活跃进程。limits 和 growth_limits 还可设置 processes。进程数量包含主进程。主进程须等待同组子进程退出，发现仍有活动进程时会报错并触发该组清理。
+
+逐次记录的 members 保存参与进程的 PID、启动时钟计数、CPU 增量、常驻内存、线程和文件描述符数量。CPU 按进程身份累计观察到的增量。常驻内存之和可能重复计算共享页。已脱离进程组或在采样间隙内结束的工作负载可能漏计。最小进程数只能核对并发数量，进程身份和业务正确性仍需项目验收。默认仍仅监测主进程。

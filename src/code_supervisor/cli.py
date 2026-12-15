@@ -249,8 +249,9 @@ def write_report(output, report):
                 f"  跳过 {result['tests_skipped']}，失败 {result['tests_failed']}"
             )
         if "sampled_seconds" in result:
+            label = "进程组" if result.get("process_group") else "主进程"
             lines.append(
-                f"  主进程采样 {result['samples']} 次，观测 {result['sampled_seconds']:.3f} 秒"
+                f"  {label}采样 {result['samples']} 次，观测 {result['sampled_seconds']:.3f} 秒"
             )
             for metric, peak in result["peaks"].items():
                 lines.append(f"  {metric} 峰值 {peak:.3f}")

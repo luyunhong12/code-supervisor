@@ -370,3 +370,79 @@ def test_runtime_gaps():
         and "资源持续增长" in gaps
         and "故障恢复时限" in gaps
     )
+
+
+@pytest.mark.parametrize("limit,status", [(1, "fail"), (3, "pass")])
+def test_process_group(tmp_path, limit, status):
+    """并发子进程需参与峰值且退出后 CPU 计数不得倒退。
+
+    Args:
+        tmp_path: 独立目录。
+        limit: 最大进程数。
+        status: 预期状态。
+    """
+    body = """import subprocess,sys,time
+child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(0.35)'])
+child.wait()
+time.sleep(0.16)
+"""
+    row = measure(
+        tmp_path, body, process_group=True, min_processes=2, limits={"processes": limit}
+    )
+    assert row["status"] == status, row
+    samples = [
+        json.loads(line) for line in Path(row["evidence"]).read_text().splitlines()
+    ]
+    assert {sample["processes"] for sample in samples} == {1, 2}
+    assert samples[-1]["processes"] == 1
+    for sample in samples:
+        assert sample["cpu_percent"] >= 0
+        assert len(sample["members"]) == sample["processes"]
+        for metric in ("threads", "open_fds", "rss_mib"):
+            assert sample[metric] == sum(member[metric] for member in sample["members"])
+
+
+def test_missing_child(tmp_path):
+    """计划中的并发负载缺席时不能通过。
+
+    Args:
+        tmp_path: 独立目录。
+    """
+    row = measure(
+        tmp_path, "import time;time.sleep(0.3)", process_group=True, min_processes=2
+    )
+    assert row["status"] == "error" and "并发进程" in row["reason"]
+
+
+def test_lingering_child(tmp_path):
+    """脚本退出后仍有同组子进程应报错并触发清理。
+
+    Args:
+        tmp_path: 独立目录。
+    """
+    row = measure(
+        tmp_path,
+        "import subprocess,sys,time\nsubprocess.Popen([sys.executable,'-c','import time;time.sleep(4)'])\ntime.sleep(0.2)",
+        process_group=True,
+    )
+    assert row["status"] == "error" and "同组仍有" in row["reason"]
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        dict(process_group=1),
+        dict(min_processes=1),
+        dict(process_group=True, min_processes=0),
+        dict(limits={"processes": 1}),
+    ],
+)
+def test_group_policy(tmp_path, settings):
+    """仅同组模式可配置进程数限制。
+
+    Args:
+        tmp_path: 独立目录。
+        settings: 错误设置。
+    """
+    with pytest.raises(ValueError):
+        measure(tmp_path, "pass", **settings)

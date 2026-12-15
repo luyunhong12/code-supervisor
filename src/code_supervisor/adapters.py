@@ -83,6 +83,8 @@ OPTIONS = {
         "min_seconds",
         "interval_ms",
         "growth_limits",
+        "process_group",
+        "min_processes",
         "window_samples",
     },
     "ros2-graph": {"require_peers"},
@@ -383,12 +385,24 @@ def validate_settings(settings):
         if name == "resource-monitor":
             from .resources import METRICS
 
+            group = options.get("process_group", False)
+            minimum_processes = options.get("min_processes", 1)
+            if (
+                type(group) is not bool
+                or type(minimum_processes) is not int
+                or minimum_processes < 1
+                or ("min_processes" in options and not group)
+            ):
+                raise ValueError(
+                    "process_group 必须为布尔值，min_processes 仅在进程组模式下接受正整数"
+                )
+            metrics = METRICS | ({"processes"} if group else set())
             limits = options.get("limits", {})
             interval = options.get("interval_ms", 500)
             minimum = options.get("min_seconds")
             if (
                 not limits
-                or set(limits) - METRICS
+                or set(limits) - metrics
                 or any(value < 0 for value in limits.values())
             ):
                 raise ValueError("resource-monitor.limits 需要非负的资源指标上限")
@@ -406,7 +420,7 @@ def validate_settings(settings):
             growth = options.get("growth_limits", {})
             window = options.get("window_samples", 5)
             if (
-                set(growth) - (METRICS - {"cpu_percent"})
+                set(growth) - (metrics - {"cpu_percent"})
                 or ("window_samples" in options and not growth)
                 or type(window) is not int
                 or not 3 <= window <= 10000
