@@ -626,6 +626,10 @@ def test_cpp_duplicate_protocol(tmp_path, monkeypatch, sources, duplicates, expe
         ("SUMMARY: ThreadSanitizer: use of an invalid mutex", "TSAN"),
         ("ThreadSanitizer: reported 2 warnings", "TSAN"),
         ("ThreadSanitizer: reported 0 warnings", ""),
+        (
+            "ImportError: libtsan.so.2: cannot allocate memory in static TLS block",
+            "error",
+        ),
         ("FATAL: ThreadSanitizer: unexpected memory mapping", "error"),
         ("ThreadSanitizer: CHECK failed: t.cpp:12", "error"),
         ("==17==ERROR: LeakSanitizer: detected memory leaks", "LSAN"),
@@ -707,3 +711,30 @@ def test_branch_gaps():
     assert native.coverage_details([row])["uncovered_branches"] == [
         dict(file="main.cpp", line=4, index=1)
     ]
+
+
+@pytest.mark.parametrize("change", ["none", "missing", "disabled", "substring"])
+def test_instrumentation_manifest(tmp_path, change):
+    """显式选定源码必须逐个出现在编译证据中，每个变体均要插桩。
+
+    Args:
+        tmp_path: 临时构建目录。
+        change: 模拟缺失文件或参数被覆盖。
+    """
+    path = tmp_path / "compile_commands.json"
+    rows = [
+        dict(file="a.cpp", command="c++ -fsanitize=thread"),
+        dict(file="a.cpp", arguments=["c++", "-fsanitize=thread"]),
+    ]
+    if change == "disabled":
+        rows[1]["arguments"].append("-fno-sanitize=thread")
+    if change == "substring":
+        rows[0]["command"] = "c++ -DTEXT=-fsanitize=thread"
+    path.write_text(json.dumps(rows))
+    names = ["a.cpp", "b.cpp"] if change == "missing" else ["a.cpp"]
+    args = (tmp_path, path, names, "thread", tmp_path)
+    if change == "none":
+        assert native.sanitizer_manifest(*args) == {"a.cpp": 2}
+    else:
+        with pytest.raises(CheckError):
+            native.sanitizer_manifest(*args)

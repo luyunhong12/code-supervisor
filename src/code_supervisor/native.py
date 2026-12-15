@@ -612,6 +612,11 @@ def sanitizer_issues(output, packages):
         for case in tree.findall(".//testcase"):
             name = case.get("name", "?")
             text = "\n".join(case.itertext())
+            if re.search(
+                r"lib(?:t|a|ub|l)san\.so[^\n]*cannot allocate memory in static TLS block",
+                text,
+            ):
+                raise CheckError(f"{label} / {name} 的检测运行环境无法加载运行库")
             if (
                 "FATAL: ThreadSanitizer:" in text
                 or "ThreadSanitizer: CHECK failed" in text
@@ -630,6 +635,46 @@ def sanitizer_issues(output, packages):
                         rule,
                         f"{label}.xml 的测试 {name} 报告 {rule} 诊断，请核对运行时日志",
                     )
+
+
+def sanitizer_manifest(work, database, names, kind, output):
+    """将显式要求的翻译单元与本轮编译命令逐个核对，保留每个编译变体。
+
+    Args:
+        work: 真实构建所在工作区。
+        database: 本轮编译数据库。
+        names: 要求插桩的实现文件。
+        kind: 检测器名称列表。
+        output: 本轮证据目录。
+    """
+    import shlex
+
+    variants = {name: 0 for name in names}
+    for entry in json.loads(database.read_text()):
+        path = compilation_path(entry, work)
+        if not path.is_relative_to(work):
+            continue
+        name = path.relative_to(work).as_posix()
+        if name not in variants:
+            continue
+        flags = entry.get("arguments") or shlex.split(entry["command"])
+        enabled = set()
+        for flag in flags:
+            if flag.startswith("-fsanitize="):
+                enabled.update(flag.partition("=")[2].split(","))
+            elif flag.startswith("-fno-sanitize="):
+                removed = flag.partition("=")[2].split(",")
+                if "all" in removed:
+                    enabled.clear()
+                enabled.difference_update(removed)
+        if not set(kind.split(",")) <= enabled:
+            raise CheckError(f"{name} 有未启用所需检测器的编译变体")
+        variants[name] += 1
+    save(output, "instrumented", dict(kind=kind, variants=variants))
+    missing = sorted(name for name, count in variants.items() if not count)
+    if missing:
+        raise CheckError(f"以下文件没有独立插桩编译证据：{missing}")
+    return variants
 
 
 def sanitizers(root, files, options, output):
@@ -652,6 +697,14 @@ def sanitizers(root, files, options, output):
         output,
         f"-fsanitize={kind} -fno-sanitize-recover=all -fno-omit-frame-pointer -g",
     )
+    variants = {}
+    if "files" in options:
+        database = (
+            output if options.get("colcon_packages") else build
+        ) / "compile_commands.json"
+        variants = sanitizer_manifest(
+            work, database, selected_files(root, files, options, "cpp"), kind, output
+        )
     code, log, count = test_project(
         work, build, options, output, "sanitizer-tests", True
     )
@@ -663,6 +716,7 @@ def sanitizers(root, files, options, output):
         findings=issues,
         tests=count,
         evidence=str(log),
+        instrumented_variants=variants,
         scope=f"实际执行的 {kind} 测试路径；未执行时序不作保证",
     )
 
