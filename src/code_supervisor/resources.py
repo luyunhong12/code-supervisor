@@ -200,6 +200,27 @@ class Monitor:
                 )
 
 
+def thread_span(path, minimum):
+    """返回连续观测到指定线程数的最长采样跨度，不能证明实际并行执行。
+
+    Args:
+        path: 主进程逐次采样记录。
+        minimum: 同时存在的最少线程数。
+    """
+    start = None
+    longest = 0.0
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            row = json.loads(line)
+            if row["threads"] < minimum:
+                start = None
+            elif start is None:
+                start = row["seconds"]
+            else:
+                longest = max(longest, row["seconds"] - start)
+    return longest
+
+
 def growth_summary(path, limits, window):
     """按连续三个完整窗口的中位数统计最大持续增量。
 
@@ -210,13 +231,18 @@ def growth_summary(path, limits, window):
     """
     history = deque(maxlen=3)
     batch = []
+    tail = deque(maxlen=window)
     summary = {key: dict(increase=0, medians=[], end_sample=None) for key in limits}
     with path.open(encoding="utf-8") as stream:
         for index, line in enumerate(stream, 1):
             batch.append(json.loads(line))
+            tail.append(batch[-1])
             if len(batch) < window:
                 continue
             history.append({key: median(row[key] for row in batch) for key in limits})
+            if index == window:
+                for key in limits:
+                    summary[key]["initial"] = history[-1][key]
             batch.clear()
             if len(history) < 3:
                 continue
@@ -228,6 +254,10 @@ def growth_summary(path, limits, window):
                         medians=[first, middle, last],
                         end_sample=index,
                     )
+    for key, detail in summary.items():
+        if "initial" in detail:
+            detail["final"] = median(row[key] for row in tail)
+            detail["drift"] = detail["final"] - detail["initial"]
     return summary
 
 
@@ -283,6 +313,12 @@ def monitor(root, files, options, output):
         return dict(result, status="error", reason="采样不足两次或未达到最短观测时长")
     if group and tracker.peaks["processes"] < options.get("min_processes", 1):
         return dict(result, status="error", reason="采样未达到指定并发进程数量")
+    if "min_threads" in options:
+        result["thread_span_seconds"] = thread_span(
+            tracker.path, options["min_threads"]
+        )
+        if result["thread_span_seconds"] < options["min_thread_seconds"]:
+            return dict(result, status="error", reason="未观测到足够长的连续多线程负载")
     issues = []
     for key, limit in options["limits"].items():
         value = tracker.peaks[key]
@@ -293,7 +329,8 @@ def monitor(root, files, options, output):
                 )
             )
     growth = options.get("growth_limits")
-    if growth:
+    drift = options.get("drift_limits")
+    if growth or drift:
         window = options.get("window_samples", 5)
         if tracker.count < 3 * window:
             return dict(
@@ -302,8 +339,21 @@ def monitor(root, files, options, output):
                 findings=issues,
                 reason="增长检查不足三个完整采样窗口",
             )
-        result["growth"] = growth_summary(tracker.path, growth, window)
-        for key, limit in growth.items():
+        result["growth"] = growth_summary(
+            tracker.path, (growth or {}) | (drift or {}), window
+        )
+        for key, limit in (drift or {}).items():
+            change = result["growth"][key]["drift"]
+            if change > limit:
+                issues.append(
+                    finding(
+                        "",
+                        1,
+                        "RESOURCE-DRIFT",
+                        f"{key} 首尾窗口中位数增加 {change:.3f} 超过 {limit}，请核对负载和资源释放",
+                    )
+                )
+        for key, limit in (growth or {}).items():
             increase = result["growth"][key]["increase"]
             if increase > limit:
                 issues.append(

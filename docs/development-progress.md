@@ -173,3 +173,7 @@ completeness.recommendations 结合已选语言、包清单和范围外目录，
 ## 第三十八轮验证
 
 Python 变异检查保留现有 CI 文件分片。使用 `supervisor check . --profile deep --run-commands --mutation-batch-size 20` 按位置顺序分批，未完成返回 2。下批在同一命令后加 `--resume-mutator 上批报告目录/mutator`。每次重跑覆盖率基线，核对输入快照、变异设置、解释器、包版本和执行器摘要，只复用位置和日志匹配的已杀死或存活结果。日志缺失或损坏重新执行。仅使用可信本机目录，摘要不提供来源认证。外部服务、系统库或环境变量变化时从头执行。未传续跑参数时不复用旧结果。
+
+## 第三十九轮验证
+
+resource-monitor 的主进程模式支持同时设置 min_threads、min_thread_seconds 和 max_sample_gap_ms，按连续达标样本跨度核对线程数量，不能据此证明线程同时执行或不存在竞争。drift_limits 比较首尾各 window_samples 次采样的中位数，可发现不满足连续三个窗口递增的变化。负载或进程构成变化也会影响结果。使用独立 C++ 双线程计数器反例，沙箱内 TSan 不兼容被记录为错误，沙箱外复跑在 JUnit 中检测到 data race。未对业务节点作无竞争结论。

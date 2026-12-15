@@ -86,6 +86,9 @@ OPTIONS = {
         "interval_ms",
         "max_sample_gap_ms",
         "growth_limits",
+        "drift_limits",
+        "min_threads",
+        "min_thread_seconds",
         "process_group",
         "min_processes",
         "window_samples",
@@ -207,7 +210,7 @@ def validate_settings(settings):
                 or len(set(locks)) != len(locks)
             ):
                 raise ValueError("locks 必须为非空且不重复的锁名称列表")
-        for field in ("growth_limits", "recovery_ms"):
+        for field in ("growth_limits", "drift_limits", "recovery_ms"):
             if field in options:
                 bounds = options[field]
                 if (
@@ -489,7 +492,22 @@ def validate_settings(settings):
                 gap = options["max_sample_gap_ms"]
                 if type(gap) is not int or gap <= interval:
                     raise ValueError("max_sample_gap_ms 必须为大于采样周期的整数")
-            growth = options.get("growth_limits", {})
+            if "min_threads" in options or "min_thread_seconds" in options:
+                threads = options.get("min_threads")
+                duration = options.get("min_thread_seconds")
+                if (
+                    group
+                    or type(threads) is not int
+                    or threads < 2
+                    or type(duration) not in {int, float}
+                    or not math.isfinite(duration)
+                    or not 0 < duration < options.get("timeout", 300)
+                    or "max_sample_gap_ms" not in options
+                ):
+                    raise ValueError(
+                        "多线程观测仅支持主进程，需要 min_threads 至少为 2、有效 min_thread_seconds 和 max_sample_gap_ms"
+                    )
+            growth = options.get("growth_limits", {}) | options.get("drift_limits", {})
             window = options.get("window_samples", 5)
             if (
                 set(growth) - (metrics - {"cpu_percent"})

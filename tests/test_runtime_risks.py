@@ -818,3 +818,53 @@ def test_invalid_recovery_counts(counts):
         validate_settings(
             dict(acceptance=dict(recovery_ms={"net": 10}, min_recoveries=counts))
         )
+
+
+def test_drift_and_thread_span(tmp_path):
+    """间歇增长不满足连续增长条件，间断的线程负载不能累加。
+
+    Args:
+        tmp_path: 临时采样目录。
+    """
+    from code_supervisor.resources import growth_summary, thread_span
+
+    path = tmp_path / "samples.jsonl"
+    values = [2] * 3 + [1] * 3 + [3] * 3 + [5] * 2
+    path.write_text(
+        "".join(
+            json.dumps(dict(threads=v, seconds=i)) + "\n" for i, v in enumerate(values)
+        )
+    )
+    summary = growth_summary(path, {"threads": 1}, 3)["threads"]
+    assert summary["increase"] == 0 and summary["drift"] == 3
+    assert thread_span(path, 2) == 4
+
+
+def test_thread_duration(tmp_path):
+    """单线程命令不能作为多线程工作负载的证据。
+
+    Args:
+        tmp_path: 临时工程。
+    """
+    settings = dict(min_threads=2, min_thread_seconds=0.08, max_sample_gap_ms=500)
+    row = measure(tmp_path, "import time;time.sleep(0.3)", **settings)
+    assert row["status"] == "error" and row["thread_span_seconds"] == 0
+
+
+def test_thread_drift(tmp_path):
+    """实际保留新建线程，核对首尾窗口增量和负载时长。
+
+    Args:
+        tmp_path: 临时工程。
+    """
+    row = measure(
+        tmp_path,
+        "import time,threading\ntime.sleep(0.25)\nt=threading.Thread(target=time.sleep,args=(0.4,))\nt.start()\nt.join()",
+        min_threads=2,
+        min_thread_seconds=0.08,
+        max_sample_gap_ms=500,
+        drift_limits={"threads": 0},
+        window_samples=3,
+    )
+    assert row["status"] == "fail" and row["growth"]["threads"]["drift"] == 1
+    assert row["findings"][0]["rule"] == "RESOURCE-DRIFT"
