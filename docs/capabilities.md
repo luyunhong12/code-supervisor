@@ -1,6 +1,10 @@
 # 能力与验证边界（0.4.0）
 
-下列为已实现接口，不意味着每个目标工程已经配置或全部通过。
+执行 `supervisor capabilities` 可查看当前安装版本的检查清单，附加 `--json` 可供脚本使用。第 50 轮共登记 46 项检查，默认模式为 quick 的有 8 项、full 有 30 项、deep 有 7 项、stability 有 1 项。项目自定义命令另计。实际适用范围、启用状态和执行结果见每次检查的 `report.json`。
+
+`command_gate` 表示是否需要 `--run-commands`。required 需要，none 无需，conditional 在 `command_conditions` 所列条件下需要。条件包括指定编译数据库、自定义可执行程序或参数文档涉及 JavaScript。`language` 为空表示没有统一的单语言筛选，仍需核对具体工具的输入。settings 列出可识别的设置字段，各字段还需满足类型和组合约束。
+
+[原始建议的 15 个方向及缺口](development-progress.md) · [各项接入与验收方法](project-review.md)
 
 | 检查 ID | 使用实现 | 检测内容与边界 |
 |---|---|---|
@@ -26,6 +30,14 @@
 | runtime-dependencies | Node 解析钩子 / 外部报告 | 已声明场景的实际模块图和分层边界；未执行分支不保证 |
 | business-contracts | 隔离执行与声明式断言 | 按真实输出校验已声明业务条件；不自动推断缺失需求 |
 | acceptance | 结构化验收协议 | 业务布尔判据、数值性能上限；需项目自己提供真实判据与测量 |
+| config-contracts | 配置约束 | 核对类型、范围、枚举、字段关系和使用线索，单位和版本兼容性需人工确认 |
+| python-cleanup / python-lock-order | Python 静态分析 | 识别清理遗漏和已登记锁的顺序冲突，动态调用和未登记锁需复核 |
+| ros2-packages / ros2-parameters | 包清单与参数 | 核对依赖、接口登记、参数声明与配置，动态参数可能无法解析 |
+| ros2-graph / ros2-launch | 通信与启动配置 | 核对静态端点、类型、QoS 和启动参数，重映射与外部节点需运行验证 |
+| ros2-lifecycle / ros2-callbacks | 入口与调用链 | 检查启动退出顺序、阻塞调用和共享字段，未展开路径保留为证据 |
+| resource-monitor | Linux 进程采样 | 峰值、连续线程观测、增长与首尾漂移，不能排除采样间隙内的峰值 |
+| stability | 多轮隔离验收 | 多轮指标、故障恢复、消息流和状态序列，不能代替长时间单进程运行 |
+| third-party | 离线依赖清单 | 核对文件树摘要、版本冲突和未登记源码，不能确认上游可信性 |
 | doctor / compare / SARIF | 本项目 | 环境可用性、历史差异、可消费机器报告；不掩盖执行失败 |
 
 GitHub 工作流负责执行检查和保留报告，不自动发布审查评论。

@@ -365,3 +365,23 @@ acceptance 和 stability 均可设置 `recovery_ms = { reconnect = 500 }` 及 `m
 输出 JSON 的 `acceptance` 字段和新建的文本记录分别保留验收结论、P0 至 P3 数量变化、诊断差异与人工复核范围。已有文本不会被覆盖。检查缺失、模式不同或快照不可比时，验收将消失的诊断归入待验证。普通比较成功退出只说明报告已生成，验收结论见 `acceptance.verdict`。`--fail-on-new` 仍按增量门禁处理。
 
 使用 colcon 时，CTest 子进程加载本轮生成的 `install/local_setup.bash`。对于 `cpp-thread` 和 `cpp-sanitizers`，可在 `files` 显式列出要求独立插桩的实现文件，核对 `instrumented.json` 中每个文件的编译变体数量。头文件通常没有独立编译条目。编译证据和运行结果需要分别核实。
+
+## 多包检测与分支补测
+
+保留默认全工作区检测的结果。如果接口依赖将检测运行库带入未插桩的 Python 宿主，可以在单独的诊断配置中为 `[settings.cpp-sanitizers]` 设置 `instrumentation_scope = "targets"`，同时声明 `colcon_packages` 和 `files`。仅指定 CMake 工程收到插桩选项，工程名必须对应包名。依赖仍参与构建。必须核对 `instrumented.json`，单包结果不能替代全工作区结果。
+
+运行环境不兼容时核对 `*-runtime.json` 的测试名、平台与错误类别。检测器报告含进程标识的泄漏时，`*-leaks.json` 按进程列出可解析的分配记录和栈线索。分配栈不直接说明泄漏责任。避免把全局预加载运行库当作通用解决办法。
+
+`cpp-coverage` 的 `branch-plan.json` 保留文件、行号和合并后从零开始的分支索引。优先补测未执行行和普通部分覆盖条件，再核对编译器标注的异常分支。不要从索引直接推断真假方向。实际分支覆盖率以复跑为准。
+
+## 跨进程消息流验收
+
+在 `[settings.acceptance]` 或 `[settings.stability]` 中可增加以下配置。
+
+```toml
+ros_flows = { loopback = { nodes = ["source", "sink"], min_messages = 5, min_processes = 2 } }
+```
+
+项目报告在 `ros_flows.loopback` 提供按节点顺序排列的记录数组，每项包含节点标识 `node`、正整数进程号 `pid` 和实际收到或发出的字符串标识列表 `messages`。首节点需提供足量且唯一的本轮标识。其他节点的标识必须数量、内容和顺序一致。若需验证消息内容，项目应将内容摘要纳入标识。进程数按同一主机 PID 命名空间核对。
+
+本机并发探针还会启动独立发布进程，发送五个随机标识，用接收节点记录的序列验收。该探针仅证明本次测试路径的观测结果，无法推断其他节点、跨主机通信或部署负载的情况。

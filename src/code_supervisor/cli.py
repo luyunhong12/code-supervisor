@@ -20,7 +20,12 @@ from .onboarding import (
     setup_frontend,
     toolchain_identity,
 )
-from .inventory import project_inventory, completeness, summary_lines
+from .inventory import (
+    project_inventory,
+    completeness,
+    summary_lines,
+    capability_catalog,
+)
 from .exceptions import apply_exceptions
 from .adapters import REGISTRY, advanced_checks
 from .checks import black_check, python_docs, ruff_check
@@ -494,6 +499,10 @@ def main():
     )
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="action", required=True)
+    catalog = sub.add_parser(
+        "capabilities", help="列出内置检查、默认模式、命令授权条件和设置项"
+    )
+    catalog.add_argument("--json", action="store_true", help="输出机器可读清单")
     environment = sub.add_parser("doctor", help="检查工具安装情况")
     environment.add_argument(
         "--language",
@@ -580,6 +589,32 @@ def main():
     )
     args = parser.parse_args()
     try:
+        if args.action == "capabilities":
+            entries = capability_catalog()
+            if args.json:
+                print(json.dumps(entries, ensure_ascii=False, indent=2))
+            else:
+                print(
+                    f"共 {len(entries)} 项注册检查，实际启用与执行情况请核对项目报告。"
+                )
+                print("检查  语言筛选  默认模式  --run-commands  可配置字段")
+                for item in entries:
+                    gate = {
+                        "required": "需要",
+                        "conditional": "按条件",
+                        "none": "无需",
+                    }[item["command_gate"]]
+                    if item["command_conditions"]:
+                        gate += "(" + ", ".join(item["command_conditions"]) + ")"
+                    print(
+                        item["id"],
+                        item["language"] or "按项目",
+                        item["default_profile"],
+                        gate,
+                        ", ".join(item["settings"]),
+                        sep="  ",
+                    )
+            return 0
         if args.action == "vendor-hash":
             from .vendor_audit import digest
 

@@ -5,7 +5,7 @@ import fnmatch
 import hashlib
 from operator import itemgetter
 
-from .adapters import REGISTRY
+from .adapters import REGISTRY, COMMON, OPTIONS
 from .config import CHECKS, EXCLUDED, source_language
 
 INPUTS = {
@@ -40,6 +40,40 @@ BUILD = {
     ".clang-format",
     ".flake8",
 }
+
+
+def capability_catalog():
+    """按注册信息生成检查清单，不运行工具或推断项目通过状态。"""
+    rows = []
+    for name in sorted(CHECKS | REGISTRY.keys()):
+        conditions = []
+        if name in REGISTRY:
+            _, _, language, profile, required = REGISTRY[name]
+            settings = sorted(COMMON | OPTIONS[name])
+            if not required:
+                conditions.extend(
+                    sorted(OPTIONS[name] & {"compile_database", "executable"})
+                )
+                if name == "parameter-docs":
+                    conditions.append("javascript")
+        else:
+            language = "cpp" if name == "cpp-docs" else "python"
+            profile = "quick"
+            settings = []
+            required = False
+        rows.append(
+            dict(
+                id=name,
+                language=language,
+                default_profile=profile,
+                command_gate=(
+                    "required" if required else "conditional" if conditions else "none"
+                ),
+                command_conditions=conditions,
+                settings=settings,
+            )
+        )
+    return rows
 
 
 def project_inventory(root, cfg, files, output):

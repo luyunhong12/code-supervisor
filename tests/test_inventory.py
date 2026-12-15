@@ -483,3 +483,28 @@ def test_project_risk_groups(tmp_path):
     assert risk["manual"] == 1 and risk["accepted_failures"] == ["old"]
     summary = (tmp_path / "risk-summary.txt").read_text()
     assert "应执行但未执行 1 项  tests" in summary and "并发写入" in summary
+
+
+def test_capability_catalog(monkeypatch, capsys):
+    """检查注册信息与命令清单双向一致，条件授权单独标识。
+
+    Args:
+        monkeypatch: 命令行替换器。
+        capsys: 标准输出捕获器。
+    """
+    from code_supervisor.adapters import REGISTRY
+    from code_supervisor.config import CHECKS
+
+    monkeypatch.setattr(sys, "argv", ["supervisor", "capabilities", "--json"])
+    assert cli.main() == 0
+    entries = json.loads(capsys.readouterr().out)
+    assert [item["id"] for item in entries] == sorted(CHECKS | REGISTRY.keys())
+    catalog = {item["id"]: item for item in entries}
+    assert catalog["ros2-callbacks"]["command_conditions"] == ["compile_database"]
+    assert catalog["parameter-docs"]["command_conditions"] == ["javascript"]
+    assert catalog["cpp-thread"]["command_gate"] == "required"
+    assert catalog["black"]["settings"] == []
+    assert "ros_flows" in catalog["stability"]["settings"]
+    monkeypatch.setattr(sys, "argv", ["supervisor", "capabilities"])
+    assert cli.main() == 0
+    assert "按条件(compile_database)" in capsys.readouterr().out

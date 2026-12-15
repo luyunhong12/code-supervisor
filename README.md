@@ -71,6 +71,7 @@ bash scripts/bootstrap.sh
 | --- | --- |
 | 配置检查范围、函数及配置参数注释、测试与构建 | [配置手册](docs/configuration.md) · [C++ 示例](examples/cpp-demo/supervisor.toml) |
 | 检查 ROS/Gazebo 仿真注释、接入真实仿真验收 | [车辆工程案例与仿真检查说明](docs/carriage-example.md) |
+| 列出检查、默认模式和配置字段 | `supervisor capabilities` 或 `supervisor capabilities --json` · [能力与限制](docs/capabilities.md) |
 | 核对实际验证过哪些能力 | [当前验证状态](VALIDATION.md) |
 | 在 GitHub 上自动检查并保存报告 | [CI 工作流](.github/workflows/quality.yml) |
 
