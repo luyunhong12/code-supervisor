@@ -76,3 +76,14 @@ compare 支持两次可比运行的数值变化和静态依赖边增删。C++ �
 ## 第十七轮验证
 
 逐用例核对 TSan 数据竞争、锁顺序反转等诊断和运行库异常。真实 CTest 配合两条模拟告警和一个正常用例，分别得到两条诊断和零条误报。尚未在真实 ROS 线程负载下运行 TSan。
+
+## 第十八轮验证
+
+acceptance 和 stability 可按项目测量结果验证 ROS 话题类型、至少一条实际接收记录及节点状态顺序。以下设置加入对应检查的 settings 表，名称与顺序由项目指定。
+
+```toml
+ros_topics = { "/state" = "demo/msg/State" }
+ros_states = { "/node" = ["inactive", "active"] }
+```
+
+项目验收命令每轮生成的 JSON 示例为 `{"checks":{"ready":true},"ros_topics":{"/state":{"type":"demo/msg/State","received":1}},"ros_states":{"/node":["inactive","active"]}}`。多轮检查另需配置 limits 并提供 metrics。缺少证据或计数格式不合法时报告错误，接收为零、类型或状态顺序不符时验收失败。已用隔离命令验证报告协议，尚未接入真实节点。

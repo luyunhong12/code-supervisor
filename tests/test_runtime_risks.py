@@ -487,3 +487,71 @@ def test_child_memory_disappears(monkeypatch, exits):
     else:
         with pytest.raises(resources.CheckError, match="VmRSS"):
             resources.group_sample(1, {})
+
+
+@pytest.mark.parametrize(
+    "count,kind,states,status",
+    [
+        (1, "demo/msg/State", ["inactive", "active"], "pass"),
+        (0, "demo/msg/State", ["inactive", "active"], "fail"),
+        (1, "other/msg/State", ["inactive", "active"], "fail"),
+        (1, "demo/msg/State", ["active", "inactive"], "fail"),
+        (True, "demo/msg/State", ["inactive", "active"], "error"),
+        (1, "demo/msg/State", None, "error"),
+    ],
+)
+def test_ros_evidence(tmp_path, count, kind, states, status):
+    """运行验收命令，核对消息接收与节点状态证据。
+
+    Args:
+        tmp_path: 测试工程。
+        count: 消息计数。
+        kind: 消息类型。
+        states: 实测状态。
+        status: 预期结论。
+    """
+    data = dict(
+        checks=dict(ready=True),
+        ros_topics={"/state": dict(type=kind, received=count)},
+        ros_states={"/node": states},
+    )
+    (tmp_path / "report.py").write_text(
+        f"import pathlib,sys\npathlib.Path(sys.argv[1]).write_text({json.dumps(data)!r})"
+    )
+    settings = dict(
+        acceptance=dict(
+            inputs=["report.py"],
+            argv=["{python}", "report.py", "{report}"],
+            report="run.json",
+            ros_topics={"/state": "demo/msg/State"},
+            ros_states={"/node": ["inactive", "active"]},
+        )
+    )
+    validate_settings(settings)
+    row = advanced_checks(
+        tmp_path,
+        dict(checks=["acceptance"], settings=settings),
+        {"report.py": "python"},
+        tmp_path,
+        "full",
+        True,
+    )[0]
+    assert row["status"] == status, row
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        dict(ros_topics={}),
+        dict(ros_states={"node": ["active"]}),
+        dict(ros_topics={"state": False}),
+    ],
+)
+def test_bad_ros_evidence_settings(options):
+    """拒绝空话题集、类型错误和无法核对顺序的轨迹。
+
+    Args:
+        options: 待验证的设置。
+    """
+    with pytest.raises(ValueError):
+        validate_settings({"stability": options})

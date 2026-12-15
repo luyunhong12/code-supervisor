@@ -92,7 +92,16 @@ OPTIONS = {
     "ros2-graph": {"require_peers"},
     "ros2-launch": set(),
     "ros2-parameters": {"source", "config", "node", "function", "require_usage"},
-    "stability": {"inputs", "argv", "report", "limits", "rounds", "recovery_ms"},
+    "stability": {
+        "inputs",
+        "argv",
+        "report",
+        "limits",
+        "rounds",
+        "recovery_ms",
+        "ros_topics",
+        "ros_states",
+    },
     "ros2-packages": {"paths"},
     "js-complexity": {
         "max_params",
@@ -146,7 +155,7 @@ OPTIONS = {
     "cpp-mutation": NATIVE | {"max_mutants"},
     "runtime-dependencies": {"inputs", "runner", "scenarios", "architecture"},
     "business-contracts": {"inputs", "argv", "contract"},
-    "acceptance": {"inputs", "argv", "report", "limits"},
+    "acceptance": {"inputs", "argv", "report", "limits", "ros_topics", "ros_states"},
 }
 
 
@@ -199,6 +208,10 @@ def validate_settings(settings):
                     )
                 ):
                     raise ValueError(f"{field} 必须为非空的非负有限数值映射")
+        if "ros_topics" in options or "ros_states" in options:
+            from .acceptance import validate_ros
+
+            validate_ros(options)
         if name == "third-party":
             from .vendor_audit import validate as validate_vendor
 

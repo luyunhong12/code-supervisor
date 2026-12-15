@@ -42,6 +42,77 @@ def recovery_times(data, limits, issues):
     return durations
 
 
+def validate_ros(options):
+    """检查项目指定的话题类型及节点状态序列。
+
+    Args:
+        options: 单次或多轮验收设置。
+    """
+    for field in ("ros_topics", "ros_states"):
+        if field not in options:
+            continue
+        required = options[field]
+        if not isinstance(required, dict) or not required:
+            raise ValueError(f"{field} 必须是非空映射")
+        for name, expected in required.items():
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError(f"{field} 名称不能为空")
+            if field == "ros_topics":
+                if not isinstance(expected, str) or not expected.strip():
+                    raise ValueError("ros_topics 需要非空消息类型")
+            elif not valid_states(expected):
+                raise ValueError("ros_states 需要至少两个有序状态")
+
+
+def valid_states(values):
+    """核对有序的非空状态名列表。
+
+    Args:
+        values: 验收报告或配置提供的状态名称。
+    """
+    return (
+        isinstance(values, list)
+        and len(values) >= 2
+        and all(isinstance(value, str) and value.strip() for value in values)
+    )
+
+
+def ros_issues(data, options):
+    """对照实际接收消息计数、类型和节点状态轨迹。
+
+    Args:
+        data: 本轮项目命令提供的证据。
+        options: 预期话题与节点序列。
+    """
+    for field in ("ros_topics", "ros_states"):
+        observed = data.get(field)
+        for name, expected in options.get(field, {}).items():
+            value = observed.get(name) if isinstance(observed, dict) else None
+            if field == "ros_topics":
+                if (
+                    not isinstance(value, dict)
+                    or not isinstance(value.get("type"), str)
+                    or not value["type"].strip()
+                    or type(value.get("received")) is not int
+                    or value["received"] < 0
+                ):
+                    raise CheckError(f"话题 {name} 缺少有效的消息类型或接收计数")
+                if value["type"] != expected or not value["received"]:
+                    yield finding(
+                        "",
+                        1,
+                        "ROS-TOPIC",
+                        f"{name} 期望 {expected}，实际 {value['type']}，接收 {value['received']} 条",
+                    )
+            else:
+                if not valid_states(value):
+                    raise CheckError(f"节点 {name} 缺少完整的状态轨迹")
+                if value != expected:
+                    yield finding(
+                        "", 1, "ROS-STATES", f"{name} 期望 {expected}，实际 {value}"
+                    )
+
+
 def acceptance(root, files, options, output):
     """在隔离副本运行项目验收，读取本轮新生成的布尔检查与数值指标。
 
@@ -93,6 +164,7 @@ def acceptance(root, files, options, output):
             raise CheckError(f"验收指标缺失或非有限：{name}")
         if value > limit:
             issues.append(finding("", 1, "PERFORMANCE", f"{name}={value} 超过 {limit}"))
+    issues.extend(ros_issues(data, options))
     durations = recovery_times(data, options.get("recovery_ms", {}), issues)
     if code and not issues:
         raise CheckError("验收命令失败但报告声称全部通过")
