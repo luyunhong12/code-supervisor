@@ -7,6 +7,8 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "ros2-launch": ("ros_graph", "launch", "python", "full", False),
+    "ros2-graph": ("ros_graph", "graph", None, "full", False),
     "ros2-parameters": ("ros", "ros_parameters", None, "full", False),
     "stability": ("acceptance", "stability", None, "stability", True),
     "ros2-packages": ("ros", "ros_packages", None, "full", False),
@@ -63,6 +65,8 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "ros2-graph": {"require_peers"},
+    "ros2-launch": set(),
     "ros2-parameters": {"source", "config", "node", "function"},
     "stability": {"inputs", "argv", "report", "limits", "rounds"},
     "ros2-packages": {"paths"},
@@ -158,6 +162,11 @@ def validate_settings(settings):
                 for arg in options["configure_args"]
             ):
                 raise ValueError("colcon 模式只接受 -D 开头的 CMake 变量")
+        if (
+            name == "ros2-graph"
+            and type(options.get("require_peers", False)) is not bool
+        ):
+            raise ValueError("ros2-graph.require_peers 必须为布尔值")
         if name == "ros2-parameters":
             for key in ("source", "config", "node", "function"):
                 value = options.get(

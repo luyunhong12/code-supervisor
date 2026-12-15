@@ -15,6 +15,7 @@ cyclonedx-python-lib==9.1.0
 defusedxml==0.7.1
 detect-secrets==1.5.0
 edn-format==0.7.5
+execnet==2.1.2
 filelock==4.5.1
 gcovr==8.4
 hypothesis==6.142.4
@@ -45,6 +46,7 @@ pyparsing==3.3.3
 pyRFC3339==2.1.1
 pyright==1.1.407
 pytest==9.0.3
+pytest-xdist==3.8.0
 pytz==2026.6
 PyYAML==6.0.3
 requests==2.34.2

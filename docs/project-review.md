@@ -105,3 +105,23 @@ colcon_packages = ["alpha", "beta"]
 - 每个目标包独立执行 CTest 并核对 JUnit，空测试、跳过项或退出码矛盾会阻断检查。测试数以 CTest 入口计。只运行包已注册的测试，无法证明每个 ROS 节点都已启动。
 - 覆盖率按源码最近的 package.xml 归属包。每个目标包都需有选中的可执行源码行。报告中 `package_coverage` 给出各包的行覆盖率，`minimum` 仍按全部所选可执行行加权后的总体结果判定。仅声明的头文件可能没有覆盖记录，应在项目中明确需要测量的文件。
 - 不设置 `colcon_packages` 的检查沿用原有单个 CMake 入口。`cpp-mutation` 仍使用单个入口。
+
+## ROS 2 话题、服务和启动参数
+
+将 `ros2-graph` 与 `ros2-launch` 加入项目原有的 checks。两项从 full 起运行，只解析源码，既不启动节点也不导入启动脚本。
+
+```toml
+[settings.ros2-graph]
+require_peers = true
+
+[settings.ros2-launch]
+files = ["src/demo/launch/demo.launch.py"]
+```
+
+`ros2-graph` 默认读取所选 Python 与 C++ 源码。用 files 限定扫描范围时，应一并提供声明类型别名的头文件。检查器按名称字面量匹配发布者和订阅者、服务端和客户端。它支持 Python 直接导入的别名、范围内唯一的 C++ using 别名，以及同一 Python 类里直接传入服务类型和名称后缀的简单客户端包装方法。重复调用会产生多条端点记录，话题和服务名称分别去重。详见本轮报告目录下的 `ros2-graph/endpoints.json`。
+
+- 同名接口类型冲突或话题可靠性、持久性不兼容会产生诊断。规则依据 [ROS 2 Jazzy 的 QoS 兼容性说明](https://github.com/ros2/ros2_documentation/blob/jazzy/source/Concepts/Intermediate/About-Quality-of-Service-Settings.rst)。当前仅识别常用的队列深度、传感器预设和显式策略。
+- 缺少对端默认列入人工核对项。仅当所选源码应包含全部通信双方时才开启上例的 require_peers。已识别调用的动态名称、类型或话题策略无法确定时报告执行错误。
+- 名称重映射、命名空间、条件编译、动态分派、命令行覆盖、其他 QoS 策略及实际通信仍需运行验证。测试程序中的客户端可以帮助核对类型，不能证明部署时存在该客户端。
+
+`ros2-launch` 默认扫描文件名以 .launch.py 或 _launch.py 结尾的 Python 文件。它逐文件核对入口、重复参数声明、没有本地声明或默认值的引用，以及字面量默认值与 choices 的冲突。使用父级传参或条件分支时需结合实际启动链路复核。此检查不验证可执行文件和硬件是否可用。
