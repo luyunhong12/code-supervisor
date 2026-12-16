@@ -44,7 +44,7 @@
 # 3. threshold 改成 options.get('threshold', 100) 可配置
 ```
 
-**代码改动**: [`src/code_supervisor/frontend_quality.py`](src/code_supervisor/frontend_quality.py)
+**代码改动**: [`src/code_supervisor/frontend_quality.py`](../../src/code_supervisor/frontend_quality.py)
 
 - 减少 I/O 操作
 - 避免编码异常
@@ -85,9 +85,9 @@
 
 **代码改动**:
 
-- [`README.md`](README.md) - 新增平台说明章节
-- [`docs/frontend-quality.md`](docs/frontend-quality.md) - 明确 jscpd threshold 参数
-- [`docs/history/`](docs/history/) - 组织历史文档
+- [`README.md`](../../README.md) - 新增平台说明章节
+- [`docs/frontend-quality.md`](../frontend-quality.md) - 明确 jscpd threshold 参数
+- [`docs/history/`](../history/) - 组织历史文档
 
 **验证**: ✅ 文档结构清晰，链接有效
 
@@ -150,7 +150,7 @@
 
 ### 5️⃣ 测试文件组织指南
 
-**创建**: [`docs/test-organization.md`](docs/test-organization.md)
+**创建**: [`docs/test-organization.md`](../test-organization.md)
 
 **内容**:
 

@@ -1,13 +1,23 @@
 # 能力与验证边界（0.4.0）
 
-执行 `supervisor capabilities` 可查看当前安装版本的检查清单，附加 `--json` 可供脚本使用。第 50 轮共登记 46 项检查，默认模式为 quick 的有 8 项、full 有 30 项、deep 有 7 项、stability 有 1 项。项目自定义命令另计。实际适用范围、启用状态和执行结果见每次检查的 `report.json`。
+执行 `supervisor capabilities` 可查看当前安装版本的检查清单，附加 `--json` 可供脚本使用。当前共登记 56 项检查，默认模式为 quick 的有 12 项、full 有 34 项、deep 有 9 项、stability 有 1 项。项目自定义命令另计。实际适用范围、启用状态和执行结果见每次检查的 `report.json`。
 
 `command_gate` 表示是否需要 `--run-commands`。required 需要，none 无需，conditional 在 `command_conditions` 所列条件下需要。条件包括指定编译数据库、自定义可执行程序或参数文档涉及 JavaScript。`language` 为空表示没有统一的单语言筛选，仍需核对具体工具的输入。settings 列出可识别的设置字段，各字段还需满足类型和组合约束。
 
-[原始建议的 15 个方向及缺口](development-progress.md) · [各项接入与验收方法](project-review.md)
+[Java 与 Maven 接入](java.md) · [原始建议的 15 个方向及缺口](development-progress.md) · [各项接入与验收方法](project-review.md)
 
 | 检查 ID | 使用实现 | 检测内容与边界 |
 |---|---|---|
+| java-static | JDK 语法树 | 语法、空分支和可选的 Javadoc 规则 |
+| java-quality | Maven 插件 | 按配置运行 Checkstyle、PMD、CPD 和 SpotBugs |
+| java-coverage | JUnit 与 JaCoCo | 读取测试及覆盖率证据 |
+| java-mutation | PIT | 读取变异测试结果 |
+| java-vulnerabilities | OSV | 查询已声明的依赖版本，需要授权联网 |
+| java-spring | SpringIndex | 核对 Spring 注解、权限和 Mapper |
+| java-http | Java 与前端静态分析 | 对照请求路径和接口声明 |
+| java-messages | 消息契约 | 核对 DTO 和 WebSocket 消息 |
+| compose-links | 部署配置 | 对照 Compose 服务、端口、网络和 Nginx 引用 |
+| twin-assets | 资源契约 | 核对模型与视频资源配置，实际设备需另行验证 |
 | python-docs / black / ruff | AST、Black、Ruff | 中文 Google 文档基础规则、格式、语法及静态错误；不是 Google 全文认证 |
 | parameter-docs | AST、tree-sitter、YAML节点、Expat、tomlkit/ConfigParser | Python/C++参数、YAML键、XML元素及属性内联注释、JSON参数表、TOML/INI逐项注释；兼容XML旧参数表，支持纯配置工程；不证明语义真实 |
 | pyright | Pyright | 静态类型；缺存根保留诊断，动态行为仍需测试 |

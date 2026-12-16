@@ -345,7 +345,7 @@ def test_duplicate_threshold(percentage, expected):
 
 - 中文和英文之间加空格: "代码 supervisor 实现"
 - 中文和数字之间加空格: "968 个测试"
-- 链接使用相对路径: `[文档](docs/ARCHITECTURE.md)`
+- 链接使用相对路径: `[文档](docs/design.md)`
 
 ---
 
@@ -495,9 +495,9 @@ PR 需要至少 1 个维护者的批准。
 
 ### 文档和资源
 
-- 📖 [架构设计](docs/ARCHITECTURE.md) - 系统设计详解
+- 📖 [架构设计](docs/design.md) - 系统设计详解
 - 📋 [测试组织](docs/test-organization.md) - 测试文件说明
-- 📝 [改进计划](IMPROVEMENTS.md) - 已知的改进方向
+- 📝 [历史记录](docs/history/README.md) - 早期计划和验证结果
 
 ### 联系方式
 

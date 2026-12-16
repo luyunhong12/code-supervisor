@@ -1,5 +1,13 @@
 # 代码督导队 - 架构设计文档
 
+## 当前检查入口
+
+新项目可使用 `supervisor check /项目路径 --auto --deep` 生成检查草稿。详见[首次检查](../README.md#新项目首次检查)和[检查边界](capabilities.md)。
+
+Java 的公共导入路径是 `code_supervisor.java`。包内的 `project.py` 负责 Maven 模块和编译版本识别，`evidence.py` 读取 XML 报告。JavaAudit.java 和 SpringIndex.java 随包发布。接入步骤见 [Java 指南](java.md)。
+
+下文保留早期设计背景，当前仓库执行的架构规则见[架构约束](architecture.md)。
+
 ## 总体设计
 
 Code Supervisor 是一个多工具集成的代码质量检查框架。其核心设计目标是：

@@ -5,6 +5,7 @@ Code Supervisor 是一个给 Python、C++、Java 和 JavaScript/Vue/React 工程
 可选中文 Javadoc、Checkstyle、PMD、CPD 与 SpotBugs 检查。Java 工程默认检查 Java 8 语法、空 catch 和空 if 语句。根目录有 pom.xml 时，Java 初始化模板还会添加 Maven verify。详见 [Java 接入指南](docs/java.md) 和 [多模块示例](examples/java-demo)。
 Java 进阶检查可按需接入 JUnit、JaCoCo、PIT 和 OSV 公告查询。[Spring 示例](examples/spring-demo) 演示若依权限、Mapper、Feign、Gateway 与 Vue 请求核对。[无硬件示例](examples/twin-demo) 演示 DTO、WebSocket、模型资源、浏览器视频和部署配置检查。
 
+[检查能力](docs/capabilities.md) · [验证记录](VALIDATION.md) · [历史计划与总结](docs/history/README.md)
 
 ## 新项目首次检查
 
@@ -22,11 +23,10 @@ Java 进阶检查可按需接入 JUnit、JaCoCo、PIT 和 OSV 公告查询。[Sp
 
 ## 第一次运行
 
-下面以 Linux 为例。在 Ubuntu 24.04 上，请先准备 Git、Python 3.12（含 venv）、Node.js、npm、CMake/CTest、GCC/G++（含 gcov）和 Doxygen，并确保可以联网。默认安装并检查 Python、C++ 和前端工具链。Node 要求 ^22.22.2 或 >=24.15.0；CI 已验证 24.18.0。只检查一种语言时，可用下面的按需安装方式。
+以 Ubuntu 24.04 为例。默认安装并检查 Python、C++、Java 和前端工具链，需要联网。请先安装系统依赖，包括完整的 JDK。Linux x86_64 上如果缺少 Maven 或 Node.js/npm，安装脚本会下载到仓库内。其他平台请自行准备这些工具。已有 Node.js 时请确认版本满足 ^22.22.2 或 >=24.15.0。
 
 ```bash
-sudo apt-get install git python3-venv cmake g++ doxygen
-# Node.js 与 npm 请另外准备，并确认 Node 满足上面的版本要求。
+sudo apt-get install git python3-venv cmake g++ doxygen openjdk-21-jdk curl xz-utils
 ```
 
 ```bash
