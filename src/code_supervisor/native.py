@@ -783,6 +783,38 @@ def trace_site(trace, files):
     return {}
 
 
+def race_accesses(block, files):
+    """提取同一次竞争中每次访问的类型、执行线程和首个项目栈帧。
+
+    Args:
+        block: 单次线程告警，不含下一条告警。
+        files: 选中源码路径。
+    """
+    for part in re.split(
+        r"\n(?=[ \t]*(?:Previous |Atomic |Read |Write ))", block, flags=re.I
+    ):
+        match = re.search(
+            r"^\s*(Previous )?(Atomic )?(Read|Write) of size (\d{1,9}) at \S+ by (main thread|thread T\d+)[^:\n]*:",
+            part,
+            re.M | re.I,
+        )
+        if match:
+            trace = part[match.end() :]
+            frames = []
+            for line in trace.strip().splitlines():
+                if not line.strip().startswith("#"):
+                    break
+                frames.append(line)
+            yield dict(
+                previous=bool(match[1]),
+                atomic=bool(match[2]),
+                access=match[3].lower(),
+                size=int(match[4]),
+                thread=match[5],
+                **trace_site("\n".join(frames), files),
+            )
+
+
 def sanitizer_events(rule, text, files):
     """提取明确的运行时诊断，保留无法定位的事件。
 
@@ -791,6 +823,19 @@ def sanitizer_events(rule, text, files):
         text: 单个用例的输出。
         files: 当前选择的源码路径。
     """
+    if rule == "TSAN":
+        for block in re.split(r"(?:WARNING|ERROR): ThreadSanitizer: ", text)[1:]:
+            if block.startswith("data race"):
+                accesses = list(race_accesses(block, files))
+                site = next(
+                    (
+                        dict(file=item["file"], line=item["line"])
+                        for item in accesses
+                        if "file" in item
+                    ),
+                    {},
+                )
+                yield dict(kind="data-race", accesses=accesses, **site)
     if rule == "UBSAN":
         for line in text.splitlines():
             if re.search(r":\d+: runtime error: .*?\bnull pointer\b", line):

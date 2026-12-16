@@ -56,3 +56,49 @@ def test_null_events(tmp_path):
         dict(kind="null-pointer", file="src/a.cpp", line=18),
         dict(kind="null-pointer"),
     ]
+
+
+def test_race_events(tmp_path):
+    """冲突两端分别归因，不把线程创建栈当成访问位置。
+
+    Args:
+        tmp_path: 证据目录。
+    """
+    (issue,) = diagnostics(
+        tmp_path,
+        """WARNING: ThreadSanitizer: data race (pid=1)
+  Atomic write of size 8 at 0x1 by thread T2:
+    #0 store src/b.cpp:12
+
+  Previous read of size 8 at 0x1 by main thread:
+    #0 load src/a.cpp:7
+
+SUMMARY: ThreadSanitizer: data race
+WARNING: ThreadSanitizer: data race (pid=2)
+  Read of size 4 at 0x2 by thread T1:
+    #0 missing
+
+  Thread T1 created at:
+    #0 spawn src/a.cpp:31""",
+    )
+    first, second = issue["events"]
+    current, previous = first["accesses"]
+    assert current == dict(
+        previous=False,
+        atomic=True,
+        access="write",
+        size=8,
+        thread="thread T2",
+        file="src/b.cpp",
+        line=12,
+    )
+    assert previous == dict(
+        previous=True,
+        atomic=False,
+        access="read",
+        size=8,
+        thread="main thread",
+        file="src/a.cpp",
+        line=7,
+    )
+    assert "file" not in second and "file" not in second["accesses"][0]
