@@ -403,6 +403,15 @@ def test_auto_java_build_evidence(tmp_path, monkeypatch):
     source.write_text("class Demo { int count() { return 1; } }")
     assert invoke(monkeypatch, *args, "--run-commands") == 0
     assert (project / "build/Demo.class").is_file()
+    for report in project.glob(".generated/supervisor/*/report.json"):
+        for result in json.loads(report.read_text())["results"]:
+            if result["id"] == "gradle-build" and result["status"] == "pass":
+                command = result["command"]
+                assert command[command.index("--project-cache-dir") + 1] == str(
+                    report.parent / "gradle-build.cache"
+                )
+                return
+    pytest.fail("缺少成功的 Gradle 构建记录")
 
 
 def test_doctor_wrapper(tmp_path, monkeypatch, capsys):

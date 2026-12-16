@@ -192,7 +192,14 @@ def command_checks(root, cfg, profile, enabled, output):
                 )
                 continue
             result = execute(
-                [arg.replace("{junit}", str(junit)) for arg in item["argv"]],
+                [
+                    (
+                        str(output / (item["id"] + ".cache"))
+                        if arg == "{gradle_cache}"
+                        else arg.replace("{junit}", str(junit))
+                    )
+                    for arg in item["argv"]
+                ],
                 root,
                 output / (item["id"] + ".log"),
                 item["timeout"],

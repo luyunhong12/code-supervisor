@@ -178,6 +178,8 @@ def java_builds(root):
                     launcher,
                     "--no-daemon",
                     "--console=plain",
+                    "--project-cache-dir",
+                    "{gradle_cache}",
                     "-p",
                     prefix,
                     "build",
