@@ -317,3 +317,60 @@ def test_strict_cleanup_report(tmp_path, monkeypatch, extra, handler, expected):
     assert [
         item["rule"] for row in report["results"] for item in row.get("findings", [])
     ] == (["PY-SILENT-EXCEPT"] if expected == 1 else [])
+
+
+def test_auto_mixed(tmp_path, monkeypatch):
+    """自动发现混合项目，保留配置草稿，不执行未授权的构建。
+
+    Args:
+        tmp_path: 临时 Java 和前端工程。
+        monkeypatch: 命令行替换。
+    """
+    (tmp_path / "pom.xml").write_text(
+        '<project xmlns="urn:demo"><properties><maven.compiler.release>${java.version}</maven.compiler.release><java.version>17</java.version></properties></project>'
+    )
+    (tmp_path / "DataDTO.java").write_text("@RestController class DataDTO {}")
+    (tmp_path / "app.js").write_text("export const x = 2;")
+    assert invoke(monkeypatch, "check", tmp_path, "--auto", "--deep") == 2
+    assert not (tmp_path / "supervisor.toml").exists()
+    report = next(tmp_path.glob(".generated/supervisor/*/report.json"))
+    data = json.loads(report.read_text())
+    assert data["auto_generated"] and data["profile"] == "deep"
+    assert "release = 17" in (report.parent / "auto-supervisor.toml").read_text()
+    assert data["completeness"]["states"]["maven-verify"] == "not-run"
+    assert {
+        "java-http",
+        "java-spring",
+        "java-quality",
+        "java-coverage",
+        "java-messages",
+        "java-mutation",
+        "java-vulnerabilities",
+    } <= {item["check"] for item in data["completeness"]["recommendations"]}
+
+
+def test_auto_respects_config(tmp_path, monkeypatch):
+    """显式配置优先，已有配置不能被自动草稿覆盖。
+
+    Args:
+        tmp_path: 已配置工程。
+        monkeypatch: 模拟命令行参数。
+    """
+    (tmp_path / "demo.py").write_text('"""模块。"""')
+    config_path = tmp_path / "supervisor.toml"
+    original = 'version=1\nchecks=["python-docs"]'
+    config_path.write_text(original)
+    assert invoke(monkeypatch, "check", tmp_path, "--auto") == 0
+    assert config_path.read_text() == original
+    assert not list(tmp_path.rglob("auto-supervisor.toml"))
+    assert (
+        invoke(
+            monkeypatch,
+            "check",
+            tmp_path,
+            "--auto",
+            "--config",
+            tmp_path / "absent.toml",
+        )
+        == 2
+    )

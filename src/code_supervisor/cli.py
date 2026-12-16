@@ -340,6 +340,28 @@ def check(args):
     if not root.is_dir():
         raise ValueError("项目目录不存在")
     config = args.config.resolve() if args.config else root / "supervisor.toml"
+    output_base = (
+        args.output.resolve() if args.output else root / ".generated" / "supervisor"
+    )
+    output = output_base / (
+        datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        + "-"
+        + uuid.uuid4().hex[:8]
+    )
+    generated = (
+        getattr(args, "auto", False)
+        and not args.config
+        and not config.exists()
+        and not config.is_symlink()
+    )
+    if generated:
+        from .detect import draft
+
+        template = draft(root)
+        output.mkdir(parents=True, exist_ok=False)
+        config = output / "auto-supervisor.toml"
+        config.write_text(template, encoding="utf-8")
+        print(f"本轮自动配置保存在 {config}，请核对源码范围、建议项和未执行检查。")
     cfg = load(root, config)
     if (
         getattr(args, "resume_mutator", None)
@@ -381,15 +403,8 @@ def check(args):
             raise ValueError(
                 "扫描范围内没有 Python/C++/Java/JavaScript/Vue/TypeScript 或已配置的参数文件，拒绝空扫描通过"
             )
-    output_base = (
-        args.output.resolve() if args.output else root / ".generated" / "supervisor"
-    )
-    output = output_base / (
-        datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        + "-"
-        + uuid.uuid4().hex[:8]
-    )
-    output.mkdir(parents=True, exist_ok=False)
+    if not generated:
+        output.mkdir(parents=True, exist_ok=False)
     before = fingerprints(root, files)
     report = dict(
         version=__version__,
@@ -402,6 +417,7 @@ def check(args):
         hashes=before,
         inventory=project_inventory(root, cfg, files, output),
         config=str(config),
+        auto_generated=generated,
         config_sha256=hashlib.sha256(config.read_bytes()).hexdigest(),
         policy_hashes=fingerprints(root, cfg["policy"]),
     )
@@ -610,7 +626,20 @@ def dispatch():
     run.add_argument(
         "--resume-mutator", type=Path, help="仅使用可信的本机上次 mutator 证据目录续跑"
     )
-    run.add_argument("--profile", choices=tuple(PROFILE_ORDER), default="quick")
+    run.add_argument(
+        "--auto",
+        action="store_true",
+        help="无项目配置时在报告目录生成草稿，不覆盖现有配置",
+    )
+    modes = run.add_mutually_exclusive_group()
+    modes.add_argument("--profile", choices=tuple(PROFILE_ORDER), default="quick")
+    modes.add_argument(
+        "--deep",
+        dest="profile",
+        action="store_const",
+        const="deep",
+        help="等同 --profile deep，不隐含命令执行授权",
+    )
     run.add_argument(
         "--run-commands",
         action="store_true",

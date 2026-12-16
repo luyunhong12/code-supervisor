@@ -6,6 +6,14 @@ Code Supervisor 是一个给 Python、C++、Java 和 JavaScript/Vue/React 工程
 Java 进阶检查可按需接入 JUnit、JaCoCo、PIT 和 OSV 公告查询。[Spring 示例](examples/spring-demo) 演示若依权限、Mapper、Feign、Gateway 与 Vue 请求核对。[无硬件示例](examples/twin-demo) 演示 DTO、WebSocket、模型资源、浏览器视频和部署配置检查。
 
 
+## 新项目首次检查
+
+在本仓库执行 `.venv/bin/supervisor check /项目路径 --auto --deep`。已有 supervisor.toml 或指定了 --config 时使用该配置；没有项目配置时，草稿保存在本轮报告旁的 auto-supervisor.toml，不写入项目根目录。需要将报告放在工程外时加 `--output /报告目录`。
+
+`--deep` 等同于 `--profile deep`。它不会自动授权构建或测试。先看 report.html 的范围、未执行项和建议，核实配置中的命令并补充真实测试，再用 `--config /已审阅的配置.toml --deep --run-commands` 复查。退出码 2 表示检查不完整或执行错误，1 表示有问题，0 只覆盖已执行的检查。
+
+自动草稿会读取根 POM 的常见编译版本属性，无法确定时按 Java 8 生成。多模块版本、继承的 POM 和激活的 profile 需要人工确认。Spring 注解、DTO、Compose 等线索会触发配置建议。建议不会自动启动服务、执行 Maven 插件或发送依赖清单。
+
 ## 为什么我用 Markdown
 
 我做这个项目，是因为我自己不习惯通过 Skill 管理代码审查规则。我更习惯打开一份 Markdown：看到某条规则不适合自己的工程，就能直接改；想请另一个 AI 帮忙，也只需要让它读同一份文件。

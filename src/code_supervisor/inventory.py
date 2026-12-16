@@ -33,6 +33,7 @@ INPUTS = {
     ".bash",
 }
 BUILD = {
+    "pom.xml",
     "CMakeLists.txt",
     "Makefile",
     "Dockerfile",
@@ -88,6 +89,7 @@ def project_inventory(root, cfg, files, output):
     hashes, omitted, excluded, other, packages, builds = {}, [], [], [], [], []
     groups = {}
     languages = set(files.values())
+    hints = set()
     stack = [root]
     while stack:
         for path in sorted(stack.pop().iterdir()):
@@ -121,6 +123,27 @@ def project_inventory(root, cfg, files, output):
             ):
                 other.append(name)
                 continue
+            if files.get(name) == "java":
+                source = path.read_bytes()
+                if any(
+                    token in source
+                    for token in (
+                        b"@RestController",
+                        b"@FeignClient",
+                        b"@RequestMapping",
+                        b"@SpringBootApplication",
+                    )
+                ):
+                    hints.add("spring")
+                if path.stem.endswith(("DTO", "Dto")):
+                    hints.add("dto")
+            if path.name in {
+                "compose.yml",
+                "compose.yaml",
+                "docker-compose.yml",
+                "docker-compose.yaml",
+            }:
+                hints.add("compose")
             if path.name == "package.xml":
                 packages.append(name)
             if path.name in BUILD or path.name in {"pyproject.toml", "package.json"}:
@@ -129,6 +152,7 @@ def project_inventory(root, cfg, files, output):
                 hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return dict(
         languages=sorted(languages),
+        feature_hints=sorted(hints),
         package_manifests=sorted(packages),
         build_files=sorted(builds),
         input_hashes=hashes,
@@ -195,6 +219,59 @@ def recommendations(report, states, configured):
     if "java" in selected:
         candidates.append(
             ("java-static", "已选 Java 源码", "确认 JDK 和 Java 语言版本")
+        )
+        hints = set(inventory.get("feature_hints", []))
+        if any(
+            path.split("/")[-1] == "pom.xml"
+            for path in inventory.get("build_files", [])
+        ):
+            candidates.extend(
+                [
+                    (
+                        "java-quality",
+                        "发现 Maven POM",
+                        "核对模块输入与 Checkstyle、PMD、CPD、SpotBugs 配置",
+                    ),
+                    (
+                        "java-coverage",
+                        "发现 Maven POM",
+                        "核对 JUnit、JaCoCo 报告及覆盖率门槛",
+                    ),
+                    ("java-mutation", "发现 Maven POM", "选择 PIT 测试范围和最低分数"),
+                    (
+                        "java-vulnerabilities",
+                        "发现 Maven POM",
+                        "仅在确认允许外发的公开 groupId 后启用公告查询",
+                    ),
+                ]
+            )
+        if "spring" in hints:
+            candidates.append(
+                ("java-spring", "发现 Spring 注解线索", "配置服务、网关与 Mapper 契约")
+            )
+            if "javascript" in selected:
+                candidates.append(
+                    (
+                        "java-http",
+                        "同时发现前端和 Spring 注解",
+                        "配置 frontend 与服务契约",
+                    )
+                )
+        if "dto" in hints and selected & {"python", "javascript"}:
+            candidates.append(
+                (
+                    "java-messages",
+                    "发现 DTO 和其他语言源码",
+                    "确认消息结构与本机测试命令",
+                )
+            )
+    if "compose" in inventory.get("feature_hints", []):
+        candidates.append(
+            (
+                "compose-links",
+                "发现 Compose 配置",
+                "存在 Nginx 代理时核对服务、端口和网络",
+            )
         )
     if "javascript" in selected:
         candidates.append(("eslint", "已选前端源码", "确认 ESLint 配置和项目依赖"))
