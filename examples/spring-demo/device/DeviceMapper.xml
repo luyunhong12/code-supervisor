@@ -1,0 +1,1 @@
+<mapper namespace="demo.DeviceMapper"><select id="read">SELECT name FROM device WHERE id = #{id}</select></mapper>

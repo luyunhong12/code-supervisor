@@ -72,3 +72,12 @@ Maven 非零退出、超时、缺失工具或未授权的必需命令均不能�
 ```
 
 结果只反映查询时 OSV 对具体包版本返回的公告。命中公告会阻止通过，不能据此判断运行时是否受影响。网络异常、服务返回缺失或分页未读完均为执行错误。没有依赖或含内部依赖的项目不应把此检查当作完整的安全验收。
+
+## Spring Cloud 与若依静态声明
+
+运行 `.venv/bin/supervisor check examples/spring-demo --strict-scope` 可验证 [跨文件示例](../examples/spring-demo)。示例是供 JDK 解析的声明片段，无需启动 Spring 或连接 Nacos。按 services.json 登记服务目录、应用 YAML、网关 YAML 和 Mapper XML，并将这些配置文件加入 policy。java-spring 使用 JDK 解析 Java 注解和接口，不加载项目代码。
+
+- 读取嵌套 YAML 中的 spring.application.name，核对显式 Nacos 注册名、Gateway 的 lb:// 目标以及服务目录归属。别名需要人工核实。示例只支持单文档配置和已登记服务的负载均衡路由。
+- Controller 与 Feign 按服务、HTTP 方法和完整字面量路径匹配，比较显式 PathVariable 和 RequestParam 名称及源码类型。仅处理顶层声明、单路径和明确 HTTP 方法。动态常量、多个路径或语法错误可能导致执行错误。未核对继承、请求体、返回类型、可选参数语义和运行时路由。
+- require_permissions 默认为 false。启用后检查端点方法或类上是否出现 RequiresPermissions 或 InnerAuth。非公开或静态事务方法会提示代理风险。检查不证明权限和事务实际生效。
+- 以 Mapper 结尾或带 Mapper 注解的接口中，未直接标注增删改查或 Provider 的抽象方法需要唯一的 namespace 和语句 id。框架注入方法和多数据库同名语句需人工核实。

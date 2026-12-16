@@ -1,0 +1,6 @@
+{
+  "services": {"device": "device/application.yml"},
+  "mappers": ["device/DeviceMapper.xml"],
+  "gateway": "gateway.yml",
+  "require_permissions": true
+}

@@ -1,0 +1,7 @@
+spring:
+  application:
+    name: ruoyi-device
+  cloud:
+    nacos:
+      discovery:
+        service: ruoyi-device

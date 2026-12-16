@@ -133,6 +133,7 @@ def load(root, config_path):
     for name, key in [
         ("runtime-dependencies", "architecture"),
         ("business-contracts", "contract"),
+        ("java-spring", "contract"),
     ]:
         value = cfg["settings"].get(name, {}).get(key)
         if value is not None:

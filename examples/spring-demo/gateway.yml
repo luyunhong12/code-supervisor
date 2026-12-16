@@ -1,0 +1,8 @@
+spring:
+  cloud:
+    gateway:
+      routes:
+        - id: device
+          uri: lb://ruoyi-device
+          predicates: [Path=/monitor/**]
+          filters: [StripPrefix=1]

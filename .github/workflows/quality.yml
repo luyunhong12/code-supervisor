@@ -58,6 +58,7 @@ jobs:
       - run: .venv/bin/supervisor check examples/python-demo --profile deep --run-commands --strict-scope
       - run: .venv/bin/supervisor check examples/cpp-demo --profile deep --run-commands --strict-scope
       - run: .venv/bin/supervisor check examples/java-demo --profile deep --run-commands --strict-scope
+      - run: .venv/bin/supervisor check examples/spring-demo --strict-scope
       - uses: actions/upload-artifact@v4
         if: always()
         with:
