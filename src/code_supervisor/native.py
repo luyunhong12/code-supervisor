@@ -763,12 +763,67 @@ def cpp_coverage(root, files, options, output):
     )
 
 
-def sanitizer_issues(output, packages):
+def trace_site(trace, files):
+    """从日志栈中定位第一处明确属于所选源码的行。
+
+    Args:
+        trace: 检测器输出的一段栈或诊断。
+        files: 工程内已选源码路径。
+    """
+    for line in trace.splitlines():
+        for match in re.finditer(r":([1-9]\d{0,8})(?::\d+)?(?=\s|:|$)", line):
+            prefix = line[: match.start()]
+            candidates = [
+                name
+                for name in files
+                if prefix == name or prefix.endswith(("/" + name, " " + name))
+            ]
+            if candidates:
+                return dict(file=max(candidates, key=len), line=int(match[1]))
+    return {}
+
+
+def sanitizer_events(rule, text, files):
+    """提取明确的运行时诊断，保留无法定位的事件。
+
+    Args:
+        rule: 检测器规则名。
+        text: 单个用例的输出。
+        files: 当前选择的源码路径。
+    """
+    if rule == "UBSAN":
+        for line in text.splitlines():
+            if re.search(r":\d+: runtime error: .*?\bnull pointer\b", line):
+                yield dict(kind="null-pointer", **trace_site(line, files))
+    if rule == "ASAN":
+        for block in re.split(r"ERROR: AddressSanitizer: ", text)[1:]:
+            kind = block.partition(" ")[0].split("\n")[0]
+            if kind not in {
+                "heap-use-after-free",
+                "stack-use-after-return",
+                "stack-use-after-scope",
+                "use-after-poison",
+                "double-free",
+            }:
+                if not block.startswith("attempting double-free"):
+                    continue
+                kind = "double-free"
+            access, _, rest = block.partition("freed by thread")
+            release, _, allocation = rest.partition("previously allocated by thread")
+            event = dict(kind=kind, **trace_site(access, files))
+            for key, trace in (("released_at", release), ("allocated_at", allocation)):
+                if site := trace_site(trace, files):
+                    event[key] = site
+            yield event
+
+
+def sanitizer_issues(output, packages, files=()):
     """扫描逐包 JUnit，包括父进程成功退出时 CTest 隐藏的子进程输出。
 
     Args:
         output: 本轮隔离测试的证据目录。
         packages: 指定的 colcon 包名，空列表表示单个 CMake 工程。
+        files: 已选择的源码路径，供栈定位使用。
     """
     patterns = {
         "TSAN": r"(?:WARNING|SUMMARY|ERROR): ThreadSanitizer:|ThreadSanitizer: reported [1-9][0-9]* warnings?",
@@ -788,12 +843,18 @@ def sanitizer_issues(output, packages):
                 )
             for rule, pattern in patterns.items():
                 if re.search(pattern, text, re.MULTILINE):
-                    yield finding(
-                        "",
-                        1,
+                    events = list(sanitizer_events(rule, text, files))
+                    site = events[0] if events else {}
+                    kinds = "、".join(dict.fromkeys(event["kind"] for event in events))
+                    issue = finding(
+                        site.get("file", ""),
+                        site.get("line", 1),
                         rule,
-                        f"{label}.xml 的测试 {name} 报告 {rule} 诊断，请核对运行时日志",
+                        f"{label}.xml 的测试 {name} 报告 {rule} {kinds} 诊断，请核对运行时日志",
                     )
+                    if events:
+                        issue["events"] = events
+                    yield issue
 
 
 def sanitizer_manifest(work, database, names, kind, output):
@@ -867,7 +928,7 @@ def sanitizers(root, files, options, output):
     code, log, count = test_project(
         work, build, options, output, "sanitizer-tests", True
     )
-    issues = list(sanitizer_issues(output, options.get("colcon_packages", [])))
+    issues = list(sanitizer_issues(output, options.get("colcon_packages", []), files))
     if code and not issues:
         issues.append(finding("", 1, "SANITIZER", "运行时检查或测试失败，请查看日志"))
     return dict(
