@@ -35,6 +35,7 @@ def java_static(root, files, options, output):
             str(manifest),
             str(report),
             str(release),
+            str(options.get("javadoc", False)),
         ],
         output,
         output / "java.log",
@@ -46,6 +47,8 @@ def java_static(root, files, options, output):
     issues = []
     seen = set()
     messages = {
+        "JAVA-DOC-SUMMARY": "公开方法或构造器缺少中文 Javadoc 说明。",
+        "JAVA-DOC-RETURN": "缺少中文 @return 说明。",
         "JAVA-EMPTY-CATCH": "空 catch 块会吞掉异常，请明确处理异常。",
         "JAVA-EMPTY-IF": "if 条件后是空语句，请核实是否多写了分号。",
     }
@@ -63,6 +66,9 @@ def java_static(root, files, options, output):
             continue
         if len(fields) == 3 and fields[1] == "JAVA-SYNTAX":
             message = "Java 语法错误：" + fields.pop()
+        elif len(fields) == 3 and fields[1] in {"JAVA-DOC-PARAM", "JAVA-DOC-THROWS"}:
+            tag = "@param" if fields[1] == "JAVA-DOC-PARAM" else "@throws"
+            message = f"缺少 {tag} {fields.pop()} 的中文说明。"
         elif len(fields) == 2 and fields[1] in messages:
             message = messages[fields[1]]
         else:
@@ -77,5 +83,6 @@ def java_static(root, files, options, output):
         files=selected,
         findings=issues,
         report=str(report),
-        scope=f"Java {release} 语法、空 catch 和空 if 语句；不解析类型或依赖。",
+        scope=f"Java {release} 语法、空 catch 和空 if 语句；不解析类型或依赖。"
+        + ("检查公开和受保护方法的中文 Javadoc。" if options.get("javadoc") else ""),
     )

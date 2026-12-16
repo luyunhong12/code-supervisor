@@ -1,14 +1,19 @@
 version = 1
 source = ["."]
-checks = ["java-static"]
+checks = ["java-static", "java-quality"]
+policy = ["pom.xml", "supervisor-pmd.xml", "supervisor-checkstyle.xml"]
 
 [settings.java-static]
 release = 8
+javadoc = true
+
+[settings.java-quality]
+inputs = ["pom.xml", "core", "supervisor-checkstyle.xml", "supervisor-pmd.xml"]
 
 [required]
 quick = ["java-static"]
-full = ["java-static", "maven-verify"]
-deep = ["java-static", "maven-verify"]
+full = ["java-static", "maven-verify", "java-quality"]
+deep = ["java-static", "maven-verify", "java-quality"]
 
 [[commands]]
 id = "maven-verify"

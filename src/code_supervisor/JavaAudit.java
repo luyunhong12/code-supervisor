@@ -1,4 +1,8 @@
+import com.sun.source.doctree.DocTree;
+import com.sun.source.doctree.ParamTree;
+import com.sun.source.doctree.ThrowsTree;
 import com.sun.source.tree.*;
+import javax.lang.model.element.Modifier;
 import com.sun.source.util.*;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
@@ -7,22 +11,74 @@ import java.util.*;
 import javax.tools.*;
 
 /** 只解析源码，不进行类型解析、注解处理或项目类加载。 */
-class JavaAudit extends TreeScanner<Void, Void> {
+class JavaAudit extends TreePathScanner<Void, Void> {
     private final CompilationUnitTree unit;
     private final SourcePositions positions;
     private final PrintWriter report;
     private final int index;
+    private final DocTrees docs;
 
-    JavaAudit(CompilationUnitTree unit, SourcePositions positions, PrintWriter report, int index) {
+    JavaAudit(CompilationUnitTree unit, SourcePositions positions, PrintWriter report, int index, DocTrees docs) {
         this.unit = unit;
         this.positions = positions;
         this.report = report;
         this.index = index;
+        this.docs = docs;
     }
 
     private void issue(Tree node, String rule) {
         long line = unit.getLineMap().getLineNumber(positions.getStartPosition(unit, node));
         report.println(index + "\t" + line + "\t" + rule);
+    }
+
+    private boolean chinese(List<? extends DocTree> text) {
+        return text.stream().anyMatch(t -> t.getKind() == DocTree.Kind.TEXT
+                && ((com.sun.source.doctree.TextTree) t).getBody().codePoints().anyMatch(c ->
+                    Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN));
+    }
+
+    @Override
+    public Void visitMethod(MethodTree method, Void unused) {
+        var flags = method.getModifiers().getFlags();
+        var parent = getCurrentPath().getParentPath().getLeaf();
+        boolean visible = flags.contains(Modifier.PUBLIC) || flags.contains(Modifier.PROTECTED)
+                || (parent.getKind() == Tree.Kind.INTERFACE && !flags.contains(Modifier.PRIVATE));
+        if (docs != null && visible) {
+            var comment = docs.getDocCommentTree(getCurrentPath());
+            if (comment == null || !chinese(comment.getFullBody())) {
+                issue(method, "JAVA-DOC-SUMMARY");
+            }
+            var params = new HashSet<String>();
+            var exceptions = new HashSet<String>();
+            boolean returns = false;
+            if (comment != null) {
+                for (var tag : comment.getBlockTags()) {
+                    if (tag instanceof ParamTree param && !param.isTypeParameter()
+                            && chinese(param.getDescription())) {
+                        params.add(param.getName().toString());
+                    }
+                    if (tag instanceof ThrowsTree thrown && chinese(thrown.getDescription())) {
+                        exceptions.add(thrown.getExceptionName().getSignature());
+                    }
+                    if (tag instanceof com.sun.source.doctree.ReturnTree result
+                            && chinese(result.getDescription())) returns = true;
+                }
+            }
+            for (var param : method.getParameters()) {
+                if (!params.contains(param.getName().toString())) {
+                    issue(method, "JAVA-DOC-PARAM\t" + param.getName());
+                }
+            }
+            if (method.getReturnType() != null && !method.getReturnType().toString().equals("void")
+                    && !returns) issue(method, "JAVA-DOC-RETURN");
+            for (var thrown : method.getThrows()) {
+                String name = thrown.toString();
+                if (!exceptions.contains(name) && !exceptions.contains(name.substring(name.lastIndexOf('.') + 1))) {
+                    issue(method, "JAVA-DOC-THROWS\t" + name);
+                }
+            }
+        }
+        return super.visitMethod(method, unused);
     }
 
     @Override
@@ -55,9 +111,10 @@ class JavaAudit extends TreeScanner<Void, Void> {
                     List.of("-proc:none", "-Xmaxerrs", "0", "--release", args[2]), null,
                     manager.getJavaFileObjectsFromPaths(paths));
             var positions = Trees.instance(task).getSourcePositions();
+            var docs = Boolean.parseBoolean(args[3]) ? DocTrees.instance(task) : null;
             for (var unit : task.parse()) {
                 int index = indices.get(Path.of(unit.getSourceFile().toUri()));
-                new JavaAudit(unit, positions, report, index).scan(unit, null);
+                new JavaAudit(unit, positions, report, index, docs).scan(unit, null);
                 report.println(index + "\tOK");
             }
             for (var diagnostic : diagnostics.getDiagnostics()) {

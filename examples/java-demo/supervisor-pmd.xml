@@ -1,0 +1,7 @@
+<ruleset name="Supervisor" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
+  <description>Java 方法和类的圈复杂度、认知复杂度以及常见缺陷。</description>
+  <rule ref="category/java/design.xml/CyclomaticComplexity"/>
+  <rule ref="category/java/design.xml/CognitiveComplexity"/>
+  <rule ref="category/java/errorprone.xml/EmptyCatchBlock"/>
+  <rule ref="category/java/errorprone.xml/ReturnFromFinallyBlock"/>
+</ruleset>

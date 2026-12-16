@@ -31,3 +31,26 @@ Maven 非零退出、超时、缺失工具或未授权的必需命令均不能�
 ```bash
 .venv/bin/supervisor check examples/java-demo --profile full --run-commands
 ```
+
+## 中文 Javadoc
+
+在 `[settings.java-static]` 中设置 `javadoc = true`。默认关闭，示例已启用。检查器通过 JDK DocTrees 读取公开及受保护的方法和构造器，包括接口的隐式公开方法。方法说明、每个值参数的 `@param`、非 void 返回值的 `@return` 和声明异常的 `@throws` 或 `@exception` 都需要含有汉字的说明。只检查当前声明的直接文本，不解析继承文档、类型参数或说明的业务含义。
+
+## Maven 生产代码质量
+
+`java-quality` 在 full 及更高模式下运行，需要 `--run-commands` 和可信的项目代码。使用新副本编译生产代码，按模块读取以下报告。
+
+| 工具 | 示例规则 | 报告 |
+|---|---|---|
+| Checkstyle | 命名、未使用的导入、花括号、equals 与 hashCode | checkstyle-result.xml |
+| PMD | 圈复杂度、认知复杂度、空 catch、finally 中返回 | pmd.xml |
+| CPD | 模块内至少 100 个词法单元的重复片段 | cpd.xml |
+| SpotBugs | 字节码缺陷，例如确定为空的解引用 | spotbugsXml.xml |
+
+接入已有工程时按以下步骤操作。
+
+1. 将 [Checkstyle 规则](../examples/java-demo/supervisor-checkstyle.xml) 和 [PMD 规则](../examples/java-demo/supervisor-pmd.xml) 放入 Maven 根目录，保留文件名。合并 [父 POM](../examples/java-demo/pom.xml) 的 PMD 插件配置，让每个生产模块继承规则。聚合但不继承的模块需单独配置。
+2. 参考 [示例配置](../examples/java-demo/supervisor.toml) 添加 checks、policy、required 和 settings。将 inputs 中的 core 换成实际模块目录，列出所有父 POM、规则及构建所需文件。请勿将密钥或无关的业务数据放入副本。副本保存在本轮报告的 java-quality/workspace 目录中。
+3. 从聚合根目录运行 full。首次使用需要联网下载 Maven 插件及依赖。检查器会在副本中另行执行 compile 和分析目标，耗时上限默认 900 秒。maven-verify 仍在原工程单独执行。
+
+当前支持标准 src/main/java、target 目录和示例使用的插件报告布局。测试源码由 java-static 和 Maven 测试覆盖。Checkstyle、CPD 逐文件核对扫描集合，PMD 报告仅列出违规，SpotBugs 核对类数量和缺陷统计，不证明所有源码均有对应字节码。生成源码、非标准源码布局或自定义报告位置可能导致范围不匹配。工具出错、缺报告、规则副本不一致或 SpotBugs 报告缺失类都会使检查无法通过。报告中的工具原始说明可能是英文。
