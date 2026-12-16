@@ -280,3 +280,40 @@ def test_advanced_settings_validation():
             "acceptance": {"limits": {"time": 0}},
         }
     )
+
+
+@pytest.mark.parametrize(
+    "extra,handler,expected",
+    [(True, "OSError", 2), (False, "(OSError, Exception)", 1), (False, "OSError", 0)],
+)
+def test_strict_cleanup_report(tmp_path, monkeypatch, extra, handler, expected):
+    """贯通源码遗漏、清理风险和通过三条报告路径。
+
+    Args:
+        tmp_path: 独立项目。
+        monkeypatch: 命令行调用环境。
+        extra: 是否存在范围外源码。
+        handler: 样例捕获的异常类型。
+        expected: 预期门禁退出码。
+    """
+    (tmp_path / "supervisor.toml").write_text(
+        'version=1\nsource=["app.py"]\nchecks=["python-cleanup"]\n'
+    )
+    (tmp_path / "app.py").write_text(f"try: read()\nexcept {handler}: pass\n")
+    if extra:
+        (tmp_path / "unlisted.py").write_text("pass\n")
+    assert (
+        invoke(monkeypatch, "check", tmp_path, "--profile", "full", "--strict-scope")
+        == expected
+    )
+    report = json.loads(
+        next(tmp_path.glob(".generated/supervisor/*/report.json")).read_text()
+    )
+    metrics = report["completeness"]["coverage"]
+    assert report["exit_code"] == expected
+    assert metrics["configured_checks"]["percent"] == 100
+    assert metrics["source_files"]["percent"] == (50 if extra else 100)
+    assert report["inventory"]["outside_source"] == (["unlisted.py"] if extra else [])
+    assert [
+        item["rule"] for row in report["results"] for item in row.get("findings", [])
+    ] == (["PY-SILENT-EXCEPT"] if expected == 1 else [])
