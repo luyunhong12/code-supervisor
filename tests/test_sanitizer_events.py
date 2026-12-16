@@ -102,3 +102,33 @@ WARNING: ThreadSanitizer: data race (pid=2)
         line=7,
     )
     assert "file" not in second and "file" not in second["accesses"][0]
+
+
+def test_lock_events(tmp_path):
+    """验证锁环方向和每次持锁获取的位置，保留不完整告警。
+
+    Args:
+        tmp_path: 证据目录。
+    """
+    (issue,) = diagnostics(
+        tmp_path,
+        """WARNING: ThreadSanitizer: lock-order-inversion (potential deadlock)
+  Cycle in lock order graph: M11 (0x10) => M12 (0x20) => M11
+  Mutex M12 acquired here while holding mutex M11 in main thread:
+    #0 lock lib.cpp:1
+    #1 run src/b.cpp:12
+
+  Mutex M11 acquired here while holding mutex M12 in thread T2:
+    #0 run src/a.cpp:7
+
+WARNING: ThreadSanitizer: lock-order-inversion
+  Cycle in lock order graph: M2 => M4
+""",
+    )
+    first, partial = issue["events"]
+    assert first["cycle"] == ["M11", "M12", "M11"]
+    assert first["acquisitions"] == [
+        dict(held="M11", acquired="M12", file="src/b.cpp", line=12),
+        dict(held="M12", acquired="M11", file="src/a.cpp", line=7),
+    ]
+    assert partial["cycle"] == [] and partial["acquisitions"] == []

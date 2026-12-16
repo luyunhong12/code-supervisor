@@ -815,6 +815,42 @@ def race_accesses(block, files):
             )
 
 
+def lock_inversion(block, files):
+    """保留检测器给出的闭环和获取点，锁顺序反转仅表示潜在死锁。
+
+    Args:
+        block: 一条 TSan 锁顺序告警。
+        files: 选中的工程源码。
+    """
+    cycle = []
+    graph = re.search(r"Cycle in lock order graph: ([^\n]+)", block)
+    if graph:
+        nodes = [token.strip().split(" ", 1)[0] for token in graph[1].split("=>")]
+        if (
+            len(nodes) > 2
+            and nodes[0] == nodes[-1]
+            and all(re.fullmatch(r"M\d+", node) for node in nodes)
+        ):
+            cycle = nodes
+    edges = []
+    for match in re.finditer(
+        r"Mutex (M\d+) acquired here while holding mutex (M\d+)[^\n]*((?:\n[ \t]+#[^\n]*)*)",
+        block,
+    ):
+        edges.append(
+            dict(held=match[2], acquired=match[1], **trace_site(match[3], files))
+        )
+    site = next(
+        (
+            dict(file=edge["file"], line=edge["line"])
+            for edge in edges
+            if "file" in edge
+        ),
+        {},
+    )
+    return dict(kind="lock-order-inversion", cycle=cycle, acquisitions=edges, **site)
+
+
 def sanitizer_events(rule, text, files):
     """提取明确的运行时诊断，保留无法定位的事件。
 
@@ -825,7 +861,9 @@ def sanitizer_events(rule, text, files):
     """
     if rule == "TSAN":
         for block in re.split(r"(?:WARNING|ERROR): ThreadSanitizer: ", text)[1:]:
-            if block.startswith("data race"):
+            if block.startswith("lock-order-inversion"):
+                yield lock_inversion(block, files)
+            elif block.startswith("data race"):
                 accesses = list(race_accesses(block, files))
                 site = next(
                     (
