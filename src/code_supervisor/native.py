@@ -463,6 +463,32 @@ def cpp_build(root, files, options, output):
     )
 
 
+def tidy_policy(options, output):
+    """保留统一检查组，按需验证附加规则在本机可用。
+
+    Args:
+        options: 当前项目的检查设置。
+        output: 规则证据目录。
+    """
+    extra = options.get("extra_checks", [])
+    checks = "--checks=" + ",".join(
+        ["-*", "clang-analyzer-*", "bugprone-*", "performance-*", *extra]
+    )
+    if extra:
+        log, _ = run(
+            [tool("clang-tidy"), checks, "--list-checks"],
+            output,
+            output,
+            "tidy-rules",
+            options.get("timeout", 180),
+        )
+        enabled = {line.strip() for line in log.read_text().splitlines()}
+        missing = sorted(set(extra) - enabled)
+        if missing:
+            raise CheckError(f"本机 clang-tidy 没有启用指定规则 {missing}")
+    return checks
+
+
 def clang_tidy(root, files, options, output):
     """使用本次真实构建的编译数据库逐个分析自有翻译单元。
 
@@ -472,6 +498,7 @@ def clang_tidy(root, files, options, output):
         options: 当前检查器的配置项，使用其声明的默认值补齐可选项。
         output: 本次检查的独立输出目录，调用前应已创建。
     """
+    checks = tidy_policy(options, output)
     names = selected_files(root, files, options, "cpp")
     work, build = prepare(root, options, output)
     selected = {(work / name).resolve(): name for name in names}
@@ -508,7 +535,7 @@ def clang_tidy(root, files, options, output):
                 str(path),
                 "-p",
                 str(database_dir),
-                "--checks=-*,clang-analyzer-*,bugprone-*,performance-*",
+                checks,
                 "--warnings-as-errors=*",
                 # 先采集头文件诊断，再按解析后的精确路径过滤，兼容相对 -I 路径。
                 "--header-filter=.*",
@@ -544,6 +571,8 @@ def clang_tidy(root, files, options, output):
         status="fail" if issues else "pass",
         findings=issues,
         translation_units=[str(path.relative_to(work)) for path in units],
+        analyzed_commands=len(commands),
+        checks_argument=checks,
         scope="仅报告选定文件；头文件通过自有翻译单元分析并验证包含记录",
     )
 

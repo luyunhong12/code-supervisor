@@ -154,7 +154,7 @@ OPTIONS = {
     "mutator": {"inputs", "pytest_args", "max_mutants", "mutant_timeout"},
     "doxygen": {"executable"},
     "cpp-build": MULTI_PACKAGE,
-    "clang-tidy": MULTI_PACKAGE,
+    "clang-tidy": MULTI_PACKAGE | {"extra_checks"},
     "cpp-coverage": MULTI_PACKAGE | {"minimum"},
     "cpp-sanitizers": MULTI_PACKAGE | {"kind", "instrumentation_scope"},
     "cpp-thread": MULTI_PACKAGE,
@@ -263,6 +263,19 @@ def validate_settings(settings):
             or not 2 <= options.get("rounds", 3) <= 1000
         ):
             raise ValueError("stability.rounds 必须为 2 至 1000 的整数")
+        if "extra_checks" in options:
+            extra = options["extra_checks"]
+            if (
+                not isinstance(extra, list)
+                or not extra
+                or any(
+                    not isinstance(rule, str)
+                    or not re.fullmatch(r"[a-z][a-z0-9-]*", rule)
+                    for rule in extra
+                )
+                or len(extra) != len(set(extra))
+            ):
+                raise ValueError("clang-tidy.extra_checks 需要不重复的完整规则名")
         if "instrumentation_scope" in options:
             if (
                 options["instrumentation_scope"] != "targets"

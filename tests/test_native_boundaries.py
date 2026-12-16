@@ -372,3 +372,28 @@ def test_ctest_old_report(tmp_path, monkeypatch):
     with pytest.raises(CheckError, match="复用"):
         native.test_project(tmp_path, tmp_path, {}, tmp_path, "run")
     assert not calls
+
+
+def test_tidy_policy(tmp_path, monkeypatch):
+    """附加规则不能关闭统一组，本机未启用的名称必须报错。
+
+    Args:
+        tmp_path: 临时证据路径。
+        monkeypatch: 替换工具执行器。
+    """
+    from code_supervisor.adapters import validate_settings
+
+    for values in [["-*"], ["bad,other"], [], ["a", "a"]]:
+        with pytest.raises(ValueError, match="extra_checks"):
+            validate_settings({"clang-tidy": dict(extra_checks=values)})
+    options = dict(extra_checks=["concurrency-mt-unsafe"])
+    validate_settings({"clang-tidy": options})
+    install_runner(
+        monkeypatch, native, tmp_path, {"tool.log": "  concurrency-mt-unsafe\n"}
+    )
+    assert (
+        native.tidy_policy(options, tmp_path)
+        == "--checks=-*,clang-analyzer-*,bugprone-*,performance-*,concurrency-mt-unsafe"
+    )
+    with pytest.raises(CheckError, match="没有启用"):
+        native.tidy_policy(dict(extra_checks=["absent"]), tmp_path)

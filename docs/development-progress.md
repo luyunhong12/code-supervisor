@@ -221,3 +221,7 @@ acceptance 和 stability 新增 ros_flows，按有序节点、最少独立进程
 ## 第五十轮验证
 
 新增 capabilities 和 capabilities --json，直接读取注册表并核对全部 46 项检查的默认模式、语言筛选、命令授权条件和配置字段。重新对照原始建议的 15 个方向，保留 7 个已有主流程、8 个仍有明显缺口的划分。四个示例完成 35 项检查，原始 ROS 项目副本按配置执行 18 项、通过 17 项。详见[验证记录](../VALIDATION.md)和[能力清单](capabilities.md)。
+
+## 第五十一轮验证
+
+Clang-Tidy 保留 clang-analyzer、bugprone 和 performance 三组统一规则。extra_checks 只接受不重复的完整附加规则名，先用本机规则清单核实，再逐个编译变体执行，报告保留检查参数和分析命令数。附加规则缺失时停止，不能以空扫描通过。
