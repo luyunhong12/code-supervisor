@@ -1,0 +1,12 @@
+services:
+  ui:
+    image: nginx:alpine
+    depends_on: [gateway, mediamtx]
+    volumes:
+      - ./default.conf:/etc/nginx/conf.d/default.conf:ro
+  gateway:
+    image: example.invalid/demo-gateway:1
+    ports: ["18080:8080"]
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    expose: ["8889"]

@@ -7,6 +7,7 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "compose-links": ("compose_links", "compose", None, "quick", False),
     "twin-assets": ("twin_assets", "assets", None, "quick", False),
     "java-messages": ("telemetry", "messages", "java", "full", True),
     "java-http": ("http_contracts", "http", "java", "full", True),
@@ -87,6 +88,7 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "compose-links": {"compose", "nginx", "proxy"},
     "twin-assets": {"paths"},
     "java-messages": {"inputs", "argv", "dto", "release"},
     "java-http": {"release", "contract", "frontend"},
@@ -253,6 +255,11 @@ def validate_settings(settings):
             or not options.get("argv")
         ):
             raise ValueError("java-messages 需要 dto、inputs 和 argv")
+        if name == "compose-links" and any(
+            not isinstance(options.get(key), str) or not options[key].strip()
+            for key in ("compose", "nginx", "proxy")
+        ):
+            raise ValueError("compose-links 需要 compose、nginx 和 proxy")
         if "javadoc" in options and type(options["javadoc"]) is not bool:
             raise ValueError("java-static.javadoc 必须是布尔值")
         if "release" in options and (

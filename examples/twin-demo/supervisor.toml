@@ -1,10 +1,10 @@
 version = 1
 source = ["src"]
 policy = ["package.json", "package-lock.json", "assets/fixture.gltf"]
-checks = ["java-static", "java-messages", "twin-assets", "business-contracts"]
+checks = ["java-static", "java-messages", "compose-links", "twin-assets", "business-contracts"]
 [required]
-full = ["java-static", "java-messages", "twin-assets"]
-deep = ["java-static", "java-messages", "twin-assets", "business-contracts"]
+full = ["java-static", "java-messages", "compose-links", "twin-assets"]
+deep = ["java-static", "java-messages", "compose-links", "twin-assets", "business-contracts"]
 [settings.java-messages]
 dto = "src/TelemetryDTO.java"
 inputs = ["src", "package.json"]
@@ -19,3 +19,8 @@ inputs = ["src", "assets", "package.json"]
 contract = "browser.json"
 argv = ["node", "src/browser.mjs", "{request}", "{report}"]
 timeout = 60
+
+[settings.compose-links]
+compose = "deploy/compose.yml"
+nginx = "deploy/default.conf"
+proxy = "ui"

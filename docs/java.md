@@ -114,3 +114,11 @@ npm ci --prefix examples/twin-demo --ignore-scripts
 [浏览器运行程序](../examples/twin-demo/src/browser.mjs) 通过 Puppeteer 在受控页面中加载本地 Three.js 和小型 glTF 测试模型，重复创建、渲染并释放几何体与纹理。画布视频通过本机 WebRTC 对等连接发送，并核对解码宽度、轨道结束及连接关闭状态。business-contracts 按 [场景断言](../examples/twin-demo/browser.json) 独立判定结果。慢帧时间包含浏览器调度等待，示例阈值只用于发现长时间卡顿。计数器归零无法证明 GPU 或进程没有内存泄漏。
 
 场景允许 Chrome 软件渲染，仅用于随附的可信本地示例。尚未加载实际 LoaderThreeDModel 组件、视频服务器或摄像头。接入业务项目时要替换运行程序和断言，并保留本轮运行标识。
+
+## Docker Compose 和 Nginx 声明
+
+compose-links 读取单个 Compose 文件和一份 Nginx 代理配置。设置中的 proxy 指定运行 Nginx 的服务名。[部署片段](../examples/twin-demo/deploy) 使用占位镜像，仅用于检查声明，不能直接部署。
+
+检查器核对 depends_on 服务、循环依赖、service_healthy 所需的显式健康测试，以及 proxy_pass 指向的服务、共享网络和容器 TCP 端口。示例中 18080:8080 的 18080 是主机端口，容器间调用应使用 gateway:8080。此规则要求 ports 或 expose 明确列出目标端口，属于可选项目规范。镜像自带的健康检查和未列出的监听端口需要人工核对。
+
+仅支持静态直接代理，不展开 include、upstream、环境变量或多个 Compose 文件。检查不会拉取镜像、启动容器、解析真实 DNS 或探测服务可用性。

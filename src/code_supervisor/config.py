@@ -135,6 +135,8 @@ def load(root, config_path):
         ("business-contracts", "contract"),
         ("java-spring", "contract"),
         ("java-http", "contract"),
+        ("compose-links", "compose"),
+        ("compose-links", "nginx"),
     ]:
         value = cfg["settings"].get(name, {}).get(key)
         if value is not None:
