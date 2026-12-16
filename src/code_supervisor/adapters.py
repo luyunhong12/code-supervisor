@@ -7,6 +7,8 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "java-coverage": ("java_testing", "coverage", "java", "full", True),
+    "java-mutation": ("java_testing", "mutation", "java", "deep", True),
     "java-quality": ("java_quality", "quality", "java", "full", True),
     "java-static": ("java", "java_static", "java", "quick", False),
     "third-party": ("vendor_audit", "audit", None, "full", False),
@@ -74,6 +76,8 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "java-coverage": {"inputs", "minimum"},
+    "java-mutation": {"inputs", "minimum"},
     "java-quality": {"inputs"},
     "java-static": {"release", "javadoc"},
     "third-party": {"directory", "packages"},

@@ -144,14 +144,13 @@ def module_findings(work, module, expected):
     yield from spotbugs_findings(bugs, module / "src/main/java")
 
 
-def quality(root, files, options, output):
-    """执行 Maven 编译与四种报告目标，失败或不完整时拒绝通过。
+def production_modules(root, files, options):
+    """按标准 Maven 源码目录划分待验证模块。
 
     Args:
-        root: 受信任的 Maven 工程根目录。
-        files: 扫描器发现的源码映射。
-        options: 需要复制的输入、超时和可选源码集。
-        output: 本轮新建的证据目录。
+        root: 工程根目录。
+        files: 扫描范围内的源码和语言。
+        options: 可选的生产源码列表。
     """
     modules: dict[Path, set[str]] = {}
     for name in selected_files(root, files, options, "java"):
@@ -165,6 +164,19 @@ def quality(root, files, options, output):
                 raise CheckError(f"仅支持 Maven 标准生产源码目录：{name}")
     if not modules:
         raise CheckError("缺少 src/main/java 生产源码")
+    return modules
+
+
+def quality(root, files, options, output):
+    """执行 Maven 编译与四种报告目标，失败或不完整时拒绝通过。
+
+    Args:
+        root: 受信任的 Maven 工程根目录。
+        files: 扫描器发现的源码映射。
+        options: 需要复制的输入、超时和可选源码集。
+        output: 本轮新建的证据目录。
+    """
+    modules = production_modules(root, files, options)
     work = snapshot(root, output, options)
     for name in ["pom.xml", "supervisor-checkstyle.xml", "supervisor-pmd.xml"]:
         if not (work / name).is_file():

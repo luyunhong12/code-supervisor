@@ -54,3 +54,11 @@ Maven 非零退出、超时、缺失工具或未授权的必需命令均不能�
 3. 从聚合根目录运行 full。首次使用需要联网下载 Maven 插件及依赖。检查器会在副本中另行执行 compile 和分析目标，耗时上限默认 900 秒。maven-verify 仍在原工程单独执行。
 
 当前支持标准 src/main/java、target 目录和示例使用的插件报告布局。测试源码由 java-static 和 Maven 测试覆盖。Checkstyle、CPD 逐文件核对扫描集合，PMD 报告仅列出违规，SpotBugs 核对类数量和缺陷统计，不证明所有源码均有对应字节码。生成源码、非标准源码布局或自定义报告位置可能导致范围不匹配。工具出错、缺报告、规则副本不一致或 SpotBugs 报告缺失类都会使检查无法通过。报告中的工具原始说明可能是英文。
+
+## 测试和变异门禁
+
+在 [示例配置](../examples/java-demo/supervisor.toml) 中，java-coverage 和 java-mutation 都需要显式的 inputs、可信工程和 --run-commands。两者在独立副本中运行，默认每个生产模块最低百分比 minimum 为 80，示例为 100。按业务模块评估阈值。请把所有构建输入及测试列入 inputs。
+
+- full 的 java-coverage 执行 Maven Enforcer 依赖收敛检查、Surefire 单元测试和 JaCoCo。每个生产模块必须实际执行测试。跳过、空套件、漏报源文件、逐行明细与总数不符都不能通过。默认路径为 target/surefire-reports 和 target/site/jacoco/jacoco.xml。只统计行覆盖率，不包含 Failsafe 集成测试。没有字节码的接口可能不出现在报告中，缺失的源码会阻止通过。
+- deep 额外运行 java-mutation，通过 PIT 的 XML 与运行汇总交叉验证杀死率。仅 KILLED 计为被杀死，未覆盖变异留在分母内，超时和运行异常判为执行错误。测试依赖 JUnit 4，使用 JUnit 5 的项目需要提供相应 PIT 插件。范围为 PIT 实际产生的变异，不能证明每行都可变异。
+- 运行完整 Java 示例可执行 `.venv/bin/supervisor check examples/java-demo --profile deep --run-commands --strict-scope`。
