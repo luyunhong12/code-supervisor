@@ -224,3 +224,35 @@ def test_java_quality_authorization_and_stale_files(tmp_path, monkeypatch):
     assert advanced_checks(*args, True)[0]["status"] == "error"
     runner.assert_called_once()
     assert not (output / "java-quality/workspace/target").exists()
+
+
+def test_nested_build_plan(tmp_path):
+    """同一工程中的聚合模块去重，独立构建分别要求执行。
+
+    Args:
+        tmp_path: 临时混合构建目录。
+    """
+    for folder in ("backend/core", "app", "other", "app/client"):
+        (tmp_path / folder).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "backend/pom.xml").write_text(
+        "<project><modules><module>core</module></modules></project>"
+    )
+    for file in (
+        "backend/core/pom.xml",
+        "backend/core/Foo.java",
+        "other/pom.xml",
+        "app/gradlew",
+        "app/settings.gradle",
+        "app/client/build.gradle.kts",
+    ):
+        (tmp_path / file).touch()
+    cfg = tomllib.loads(draft(tmp_path))
+    assert cfg["required"]["deep"] == [
+        "java-static",
+        "maven-verify",
+        "maven-verify-2",
+        "gradle-build",
+        "gradle-build-2",
+    ]
+    assert cfg["commands"][0]["argv"][-2] == "./backend/pom.xml"
+    assert cfg["commands"][-1]["argv"][0] == "./app/gradlew"

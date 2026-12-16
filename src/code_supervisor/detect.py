@@ -1,9 +1,11 @@
 """识别工程结构并生成可审阅的配置草稿。"""
 
 import re
+from xml.etree import ElementTree
 import tomlkit
 from .config import walk, source_language
 from .java.project import java_release
+from .inventory import JAVA_BUILD
 
 
 def draft(root):
@@ -125,17 +127,68 @@ def add_java_settings(root, doc):
     """
     doc["settings"]["java-static"] = {"release": java_release(root)}
     required = ["java-static"]
-    if (root / "pom.xml").is_file():
-        required.append("maven-verify")
-        doc["commands"] = [
-            dict(
-                id="maven-verify",
-                argv=["mvn", "-B", "-ntp", "verify"],
-                profile="full",
-                timeout=600,
-                finding_codes=[],
-            )
-        ]
-    doc["required"]["quick"] = ["java-static"]
+    commands = java_builds(root)
+    if commands:
+        doc["commands"] = commands
+        required.extend(item["id"] for item in commands)
+    else:
+        required.append("java-build")
     for profile in ("full", "deep"):
         doc["required"].setdefault(profile, []).extend(required)
+    doc["required"]["quick"] = ["java-static"]
+
+
+def java_builds(root):
+    """识别独立构建入口，避免重复执行聚合 POM 已声明的子模块。
+
+    Args:
+        root: 项目目录。
+    """
+    paths = {path.relative_to(root) for path in walk(root) if path.name in JAVA_BUILD}
+    poms = {p for p in paths if p.name == "pom.xml"}
+    modules = set()
+    for pom in poms:
+        try:
+            tree = ElementTree.parse(root / pom)
+        except ElementTree.ParseError:
+            continue
+        for node in tree.findall("./{*}modules/{*}module"):
+            sub = pom.parent / (node.text or "").strip()
+            if pom.parent in sub.parents and ".." not in sub.parts:
+                modules.add(sub / "pom.xml")
+    gradle = {p.parent for p in paths if p.name.startswith(("build.", "settings."))}
+    commands = []
+    for kind, folders in (
+        ("maven-verify", {p.parent for p in poms - modules}),
+        ("gradle-build", gradle),
+    ):
+        for index, folder in enumerate(sorted(folders)):
+            prefix = "./" + folder.as_posix() if folder.parts else "."
+            wrapper = "mvnw" if kind == "maven-verify" else "gradlew"
+            launcher = "mvn" if kind == "maven-verify" else "gradle"
+            for base in (folder, *folder.parents):
+                if base / wrapper in paths:
+                    launcher = "./" + (base / wrapper).as_posix()
+                    break
+            if kind == "maven-verify":
+                target = ["-f", prefix + "/pom.xml"] if folder.parts else []
+                argv = [launcher, "-B", "-ntp", *target, "verify"]
+            else:
+                argv = [
+                    launcher,
+                    "--no-daemon",
+                    "--console=plain",
+                    "-p",
+                    prefix,
+                    "build",
+                ]
+            commands.append(
+                dict(
+                    id=kind if not index else f"{kind}-{index+1}",
+                    argv=argv,
+                    profile="full",
+                    timeout=600,
+                    finding_codes=[],
+                )
+            )
+    return commands

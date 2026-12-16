@@ -374,3 +374,32 @@ def test_auto_respects_config(tmp_path, monkeypatch):
         )
         == 2
     )
+
+
+def test_auto_java_build_evidence(tmp_path, monkeypatch):
+    """验证类型错误不能仅凭语法解析通过，构建必须授权并真实成功。
+
+    Args:
+        tmp_path: 含独立 Gradle Wrapper 的临时工程。
+        monkeypatch: 命令行参数替换。
+    """
+    project = tmp_path / "demo"
+    project.mkdir()
+    source = project / "Demo.java"
+    source.write_text('class Demo { int count() { return "wrong"; } }')
+    args = ("check", project, "--auto", "--deep", "--strict-scope")
+    assert invoke(monkeypatch, *args) == 2
+    (project / "build.gradle.kts").touch()
+    wrapper = project / "gradlew"
+    wrapper.write_text("#!/bin/sh\nmkdir -p build\nexec javac -d build Demo.java\n")
+    wrapper.chmod(0o755)
+    assert invoke(monkeypatch, *args) == 2
+    assert not (project / "build").exists()
+    assert invoke(monkeypatch, *args, "--run-commands") == 2
+    assert any(
+        "incompatible types" in log.read_text() or "String" in log.read_text()
+        for log in project.glob(".generated/supervisor/*/gradle-build.log")
+    )
+    source.write_text("class Demo { int count() { return 1; } }")
+    assert invoke(monkeypatch, *args, "--run-commands") == 0
+    assert (project / "build/Demo.class").is_file()

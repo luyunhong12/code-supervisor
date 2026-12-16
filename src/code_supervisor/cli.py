@@ -449,7 +449,11 @@ def check(args):
                 dict(
                     id=name,
                     status="not-run",
-                    reason="本模式要求该检查，但尚未配置适配命令",
+                    reason=(
+                        "未识别 Maven 或 Gradle 入口，请配置 java-build 编译命令"
+                        if name == "java-build"
+                        else "本模式要求该检查，但尚未配置适配命令"
+                    ),
                 )
             )
         elif match["status"] in {"not-run", "not-applicable"}:

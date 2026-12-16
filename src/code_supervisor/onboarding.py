@@ -56,7 +56,20 @@ def detect_language(project):
     """
     path = project / "package.json"
     if not path.is_file():
-        return "java" if (project / "pom.xml").is_file() else "all"
+        return (
+            "java"
+            if any(
+                (project / name).is_file()
+                for name in (
+                    "pom.xml",
+                    "build.gradle",
+                    "build.gradle.kts",
+                    "settings.gradle",
+                    "settings.gradle.kts",
+                )
+            )
+            else "all"
+        )
     package = json.loads(path.read_text())
     dependencies = {
         **package.get("dependencies", {}),

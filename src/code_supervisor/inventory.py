@@ -31,9 +31,25 @@ INPUTS = {
     ".in",
     ".tsx",
     ".bash",
+    ".sql",
+    ".properties",
+    ".gradle",
+    ".kts",
+    ".conf",
 }
-BUILD = {
+JAVA_BUILD = {
     "pom.xml",
+    "mvnw",
+    "gradlew",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+}
+BUILD = JAVA_BUILD | {
+    "gradle.properties",
+    "gradle-wrapper.properties",
+    "maven-wrapper.properties",
     "CMakeLists.txt",
     "Makefile",
     "Dockerfile",
@@ -407,6 +423,22 @@ def summary_lines(report):
         f"工程语言 {' / '.join(inventory['languages'])}，包清单 {len(inventory['package_manifests'])}，输入指纹 {len(inventory['input_hashes'])}",
         f"已配置 {info['configured']}，完成 {info['completed']}，人工核对 {len(info['manual_review'])}，源码范围外 {len(inventory['outside_source'])}",
     ]
+    if "java" in inventory["languages"]:
+        builds = [
+            r
+            for r in report.get("results", [])
+            if r["id"].startswith(("maven-verify", "gradle-build", "java-build"))
+        ]
+        lines.append(
+            "Java 构建记录 "
+            + (
+                ", ".join(r["id"] + "=" + r["status"] for r in builds)
+                or "未识别标准构建记录，请核对自定义命令"
+            )
+        )
+        lines.append(
+            "静态语法检查不能证明编译成功。完成率只计算已配置项，构建成功也需另核对测试数量。"
+        )
     for key, label in (
         ("configured_checks", "已配置检查完成率"),
         ("source_files", "可识别源码纳入率（不含排除项）"),

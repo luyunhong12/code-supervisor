@@ -8,6 +8,12 @@
 
 完整安装使用 `bash scripts/bootstrap.sh all`，包括 JavaScript 解析依赖。仅执行 Java 基础检查不需要前端工具链。Maven 业务依赖仍需可用的本地缓存或仓库连接。`doctor --language java --verify` 会检查 Java、javac 和 Maven，JDK 低于 17 或无法识别版本时报告错误。
 
+## 自动构建与结果判定
+
+新生成的配置会递归收集 Maven 与 Gradle 构建文件。full 和 deep 要求执行 Maven verify 或 Gradle build。普通子目录使用 -f 或 -p 指定目标，优先使用最近的 mvnw 或 gradlew。仅直接声明的 Maven 子模块去重，Gradle 子工程可能重复执行。没有构建入口时，请在配置中添加名为 java-build 的编译命令。已有手写配置请自行核对 required。
+
+先检查报告中的自动配置与 Wrapper，再对可信工程使用 `--run-commands`。构建在目标目录运行，可能下载依赖和写入构建产物。没有授权、缺少工具或构建失败时返回 2，日志在报告目录。构建命令成功不证明每个源文件都参与编译，也不证明运行了测试。quick 仅作静态初筛。
+
 ## 快速接入
 
 在 Code Supervisor 仓库中执行以下命令，将路径替换成业务工程根目录。
