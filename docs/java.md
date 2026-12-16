@@ -1,6 +1,12 @@
 # Java 与 Maven 工程
 
-使用完整的 JDK 17 或 21 运行检查器。默认按 Java 8 解析 UTF-8 源码，可以保留业务工程原有的编译目标和 Maven 工具链。运行本仓库的 full 自检也需要 JDK，因为检查器自身包含 Java 源文件。Python 安装脚本不安装 JDK 或 Maven。
+使用完整的 JDK 17 或 21 运行检查器。默认按 Java 8 解析 UTF-8 源码，可以保留业务工程原有的编译目标和 Maven 工具链。运行本仓库的 full 自检也需要 JDK，因为检查器自身包含 Java 源文件。JDK 由系统提供。运行 `bash scripts/bootstrap.sh java` 安装基础检查器，缺少 Maven 时自动安装仓库专用版本。
+
+## 独立运行工具
+
+在 Linux x86_64 上可执行 `bash scripts/install_runtimes.sh`，将 Maven 3.9.9 和 Node 26.14.0 放入本仓库 `.tools/runtimes`。也可单独传入 `maven` 或 `node`。安装时分别校验 SHA-512 和 SHA-256。已有对应压缩包时，可通过 `SUPERVISOR_MAVEN_ARCHIVE` 和 `SUPERVISOR_NODE_ARCHIVE` 提供绝对路径。CLI 优先使用这两套工具，退出后恢复 PATH。脚本不修改系统环境，也不安装 JDK。
+
+完整安装使用 `bash scripts/bootstrap.sh all`，包括 JavaScript 解析依赖。仅执行 Java 基础检查不需要前端工具链。Maven 业务依赖仍需可用的本地缓存或仓库连接。`doctor --language java --verify` 会检查 Java、javac 和 Maven，JDK 低于 17 或无法识别版本时报告错误。
 
 ## 快速接入
 
@@ -20,7 +26,7 @@
 - java-static 使用 JDK 的 JavacTask.parse 读取扫描范围内的 .java 文件。遵循 source、exclude 和已有的生成目录规则，包括跳过 target。无需下载业务依赖，不运行项目代码或注解处理器。
 - JAVA-SYNTAX 报告解析阶段的编译器错误。JAVA-EMPTY-CATCH 报告无语句的 catch 块，包括仅有注释的块。JAVA-EMPTY-IF 报告形如 `if (ready);` 的空语句。
 - 在 [settings.java-static] 下设置整数 release 选择语法版本，例如 8、11 或 17，需当前 JDK 支持。files 可指定扫描范围内非空的相对路径列表。timeout 以秒计，默认 120。
-- 语法检查不验证依赖、类型、Java 8 API 兼容性或 Spring 注解语义。parameter-docs 不检查 Java。尚未提供若依、Feign、MyBatis 和前后端接口契约专项规则。
+- 语法检查不验证依赖、类型、Java 8 API 兼容性或 Spring 注解语义。parameter-docs 不检查 Java。若依、Feign、MyBatis 和前后端契约需另外配置下文的 java-spring 和 java-http。
 
 ## Maven 验证
 
@@ -84,7 +90,7 @@ Maven 非零退出、超时、缺失工具或未授权的必需命令均不能�
 
 ## Vue、Axios 与 Gateway
 
-[示例](../examples/spring-demo) 的 java-http 读取 frontend 目录中已扫描的脚本。需要允许执行命令，并能从该目录解析 typescript 和处理 Vue 文件所需的 @vue/compiler-sfc。示例使用仓库根目录的开发依赖。现有 Vue 2 工程可将解析依赖放在独立的父级工具目录，检查脚本不运行 Vue 业务代码。如需单独使用 java-http，它会先执行 java-spring 的服务声明检查。
+[示例](../examples/spring-demo) 的 java-http 读取 frontend 目录中已扫描的脚本。需要允许执行命令，优先使用检查器安装目录的 typescript 和 @vue/compiler-sfc，缺少依赖时再从受信任的项目解析。它会先核对 java-spring 的服务声明。
 
 支持 axios 或 request 的对象调用和 get、post、put、delete、patch 方法。仅处理静态网关相对路径，拼接的变量和模板插值按单个路径段处理。按 lb://、单个 `Path=/前缀/**` 及可选 StripPrefix 路由匹配，检查 HTTP 方法、路径和显式必填 RequestParam 名称。无法解析的动态请求对象、复杂路由、无已识别调用等情况不会通过。未识别的包装函数、别名、运行时拦截器、请求体及响应字段均不在此规则范围内。
 

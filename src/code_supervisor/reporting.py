@@ -271,6 +271,15 @@ def executable_info(name, verify):
                 version=" ".join(lines[:3])[:250],
                 returncode=result.returncode,
             )
+            if name in {"java", "javac"} and lines and result.returncode == 0:
+                version = re.search(
+                    r'(?:version "|^(?:java|openjdk|javac) )(?:1\.)?(\d+)', lines[0]
+                )
+                if not version or int(version[1]) < 17:
+                    row.update(
+                        available=False,
+                        reason="Java 检查器需要可识别的 JDK 17 或以上版本",
+                    )
             if result.returncode:
                 row["reason"] = f"版本查询退出码 {result.returncode}"
             elif not lines:
@@ -350,7 +359,7 @@ def doctor(language="all", verify=False):
         ),
         "cpp": ("lizard", "tree-sitter", "tree-sitter-c", "tree-sitter-cpp"),
     }
-    groups = ("python", "cpp") if language == "all" else (language,)
+    groups = ("python", "cpp", "java") if language == "all" else (language,)
     for name in dict.fromkeys(name for group in groups for name in executables[group]):
         try:
             rows.append(executable_info(name, verify))

@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import html
+import os
 import time
 import json
 from pathlib import Path
@@ -496,6 +497,29 @@ def check(args):
 
 
 def main():
+    """在命令执行期间优先使用仓库内经校验安装的工具。"""
+    base = Path(__file__).resolve().parents[2] / ".tools/runtimes"
+    paths = [
+        str(base / name / "bin")
+        for name in ("maven-3.9.9", "node-26.14.0")
+        if (base / name / "bin").is_dir()
+    ]
+    if not paths:
+        return dispatch()
+    previous = os.environ.get("PATH")
+    os.environ["PATH"] = os.pathsep.join(
+        [*paths, previous if previous is not None else os.defpath]
+    )
+    try:
+        return dispatch()
+    finally:
+        if previous is None:
+            os.environ.pop("PATH", None)
+        else:
+            os.environ["PATH"] = previous
+
+
+def dispatch():
     """解析命令并返回退出码，配置错误给出简短说明。"""
     parser = argparse.ArgumentParser(
         description="代码督导队：无 AI 自动检查＋Markdown 审查流程"

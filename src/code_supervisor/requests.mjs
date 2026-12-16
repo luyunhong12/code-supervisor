@@ -4,7 +4,23 @@ import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
 
 const [base, manifest, output] = process.argv.slice(2);
-const require = createRequire(resolve(base, 'package.json'));
+const projectRequire = createRequire(resolve(base, 'package.json'));
+const supervisorRequire = createRequire(import.meta.url);
+
+/**
+ * 优先从检查器加载解析依赖，独立安装时再查找项目依赖。
+ * @param {string} name - 解析器包名。
+ * @returns {object} 解析器模块。
+ */
+function require(name) {
+  try {
+    supervisorRequire.resolve(name);
+  } catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error;
+    return projectRequire(name);
+  }
+  return supervisorRequire(name);
+}
 const ts = require('typescript');
 
 /**
