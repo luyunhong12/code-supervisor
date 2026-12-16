@@ -82,6 +82,8 @@ OPTIONS = {
         "recovery_report",
         "recovery_ms",
         "min_recoveries",
+        "detection_ms",
+        "restore_ms",
         "inputs",
         "argv",
         "limits",
@@ -120,6 +122,8 @@ OPTIONS = {
         "plc_links",
         "recovery_ms",
         "min_recoveries",
+        "detection_ms",
+        "restore_ms",
         "required_checks",
     },
     "ros2-packages": {"paths", "interface_baseline"},
@@ -188,6 +192,8 @@ OPTIONS = {
         "plc_links",
         "recovery_ms",
         "min_recoveries",
+        "detection_ms",
+        "restore_ms",
         "required_checks",
     },
 }
@@ -230,7 +236,13 @@ def validate_settings(settings):
                 or len(set(locks)) != len(locks)
             ):
                 raise ValueError("locks 必须为非空且不重复的锁名称列表")
-        for field in ("growth_limits", "drift_limits", "recovery_ms"):
+        for field in (
+            "growth_limits",
+            "drift_limits",
+            "recovery_ms",
+            "detection_ms",
+            "restore_ms",
+        ):
             if field in options:
                 bounds = options[field]
                 if (
@@ -246,6 +258,9 @@ def validate_settings(settings):
                     )
                 ):
                     raise ValueError(f"{field} 必须为非空的非负有限数值映射")
+        for field in ("detection_ms", "restore_ms"):
+            if set(options.get(field, {})) - set(options.get("recovery_ms", {})):
+                raise ValueError(f"{field} 的场景必须同时配置 recovery_ms")
         if "min_recoveries" in options:
             counts = options["min_recoveries"]
             if (

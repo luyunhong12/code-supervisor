@@ -450,3 +450,24 @@ min_recoveries = { pause = 3 }
 ```
 
 每条链路从在线开始，使用同一时钟严格递增的毫秒值。首次 TIMEOUT、DISCONNECTED 或 BACKOFF 开始计时，直到下次 ONLINE，上例为 260 毫秒。重试不重置计时。结束时仍离线或超过上限会失败，观测无效或未产生足够的重连样本会报告检查不完整。每个独立连接会话分别记录，不能跨进程拼接时间。此检查只读取命令输出，不主动连接 PLC。
+
+## 故障检测和恢复分段计时
+
+可在 `acceptance`、`stability` 或 `resource-monitor` 的配置中分别设置各阶段时限。下例要求命令在每轮隔离副本中实际注入至少三次 pause 故障。使用资源监控时还需指定 `recovery_report`。
+
+```toml
+recovery_ms = { pause = 500 }
+detection_ms = { pause = 100 }
+restore_ms = { pause = 200 }
+min_recoveries = { pause = 3 }
+```
+
+项目命令在报告的 `recovery.pause` 中按时间顺序写入每次故障的三个时间戳。使用同一单调时钟，单位为毫秒。检查器不主动向现场设备注入故障。
+
+| 设置 | 起止点 |
+| --- | --- |
+| `recovery_ms` | 故障发生 fault_ms 至恢复 recovered_ms |
+| `detection_ms` | 故障发生 fault_ms 至检出 detected_ms |
+| `restore_ms` | 检出 detected_ms 至恢复 recovered_ms |
+
+分段时限可选，场景必须配置总时限。每次事件各自判定，等于上限允许通过。结果分别记录三个最大值，它们可能来自不同事件，不能把两个阶段的最大值相加作为全程最大值。测试应将业务数据重新可用的时间作为恢复点。

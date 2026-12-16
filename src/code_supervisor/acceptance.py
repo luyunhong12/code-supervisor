@@ -59,6 +59,42 @@ def recovery_times(data, limits, issues, minimums=None):
     return durations
 
 
+def recovery_evidence(data, options, issues):
+    """先核对事件证据和总时限，再独立检查检测与恢复两个阶段。
+
+    Args:
+        data: 项目命令的本轮报告。
+        options: 恢复场景与阶段时限。
+        issues: 需要追加的超时诊断。
+    """
+    totals = recovery_times(
+        data, options.get("recovery_ms", {}), issues, options.get("min_recoveries")
+    )
+    result = dict(recovery_ms=totals, detection_ms={}, restore_ms={})
+    for name in totals:
+        records = data["recovery"][name]
+        samples = [records] if isinstance(records, dict) else records
+        for key, start, end, label in (
+            ("detection_ms", "fault_ms", "detected_ms", "检测"),
+            ("restore_ms", "detected_ms", "recovered_ms", "检测后恢复"),
+        ):
+            limit = options.get(key, {}).get(name)
+            values = [row[end] - row[start] for row in samples]
+            result[key][name] = max(values)
+            if limit is not None:
+                for index, value in enumerate(values, 1):
+                    if value > limit:
+                        issues.append(
+                            finding(
+                                "",
+                                1,
+                                "RECOVERY-TIMEOUT",
+                                f"{name} 第 {index} 次{label}耗时 {value} 毫秒超过 {limit}",
+                            )
+                        )
+    return result
+
+
 def plc_reconnects(data, links, issues):
     """逐链路从首次异常计时，重试不能重置断线时钟。
 
@@ -387,15 +423,13 @@ def acceptance(root, files, options, output):
     issues.extend(ros_issues(data, options))
     issues.extend(flow_issues(data, options))
     links = plc_reconnects(data, options.get("plc_links", {}), issues)
-    durations = recovery_times(
-        data, options.get("recovery_ms", {}), issues, options.get("min_recoveries")
-    )
+    timing = recovery_evidence(data, options, issues)
     if code and not issues:
         raise CheckError("验收命令失败但报告声称全部通过")
     return dict(
         status="fail" if issues else "pass",
         findings=issues,
-        recovery_ms=durations,
+        **timing,
         plc_links=links,
         measurements=measurements,
         evidence=save(output, "acceptance", data),
@@ -418,7 +452,8 @@ def stability(root, files, options, output):
         raise CheckError("稳定性检查需要声明非空指标上限 limits")
     lower = options.get("minimums", {})
     keys = sorted(limits.keys() | lower.keys())
-    issues, samples, slowest = [], [], {}
+    issues, samples = [], []
+    slowest = {key: {} for key in ("recovery_ms", "detection_ms", "restore_ms")}
     for index in range(1, rounds + 1):
         folder = output / f"round-{index}"
         folder.mkdir()
@@ -427,8 +462,9 @@ def stability(root, files, options, output):
         except CheckError as exc:
             raise CheckError(f"第 {index} 轮验收证据错误：{exc}") from exc
         metrics = result["measurements"]
-        for key, elapsed in result["recovery_ms"].items():
-            slowest[key] = max(slowest.get(key, 0), elapsed)
+        for field, peaks in slowest.items():
+            for key, elapsed in result[field].items():
+                peaks[key] = max(peaks.get(key, 0), elapsed)
         samples.append({key: metrics[key]["actual"] for key in keys})
         for issue in result["findings"]:
             issues.append(dict(issue, message=f"第 {index} 轮 {issue['message']}"))
@@ -452,7 +488,7 @@ def stability(root, files, options, output):
         findings=issues,
         rounds=rounds,
         metrics=summary,
-        recovery_ms=slowest,
+        **slowest,
         evidence=save(output, "stability", samples),
         scope="重复隔离验收，指标由项目命令测量；不证明单进程长期稳定性",
     )

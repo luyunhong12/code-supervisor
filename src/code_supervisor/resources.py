@@ -372,7 +372,7 @@ def monitor(root, files, options, output):
                     )
                 )
     if report is not None:
-        from .acceptance import recovery_times
+        from .acceptance import recovery_evidence
         from .runtime_contracts import read_json
 
         if not report.is_file() or report.resolve() != report.absolute():
@@ -380,8 +380,6 @@ def monitor(root, files, options, output):
         data = read_json(report)
         if not isinstance(data, dict):
             raise CheckError("恢复报告必须为 JSON 对象")
-        result["recovery_ms"] = recovery_times(
-            data, options["recovery_ms"], issues, options.get("min_recoveries")
-        )
+        result.update(recovery_evidence(data, options, issues))
         result["recovery_report"] = str(report)
     return dict(result, status="fail" if issues else "pass", findings=issues)
