@@ -5,7 +5,7 @@ Code Supervisor 是一个给 Python、C++、Java 和 JavaScript/Vue/React 工程
 可选中文 Javadoc、Checkstyle、PMD、CPD 与 SpotBugs 检查。Java 工程默认检查 Java 8 语法、空 catch 和空 if 语句。根目录有 pom.xml 时，Java 初始化模板还会添加 Maven verify。详见 [Java 接入指南](docs/java.md) 和 [多模块示例](examples/java-demo)。
 Java 进阶检查可按需接入 JUnit、JaCoCo、PIT 和 OSV 公告查询。[Spring 示例](examples/spring-demo) 演示若依权限、Mapper、Feign、Gateway 与 Vue 请求核对。[无硬件示例](examples/twin-demo) 演示 DTO、WebSocket、模型资源、浏览器视频和部署配置检查。
 
-[试用与 29 项范围对照](docs/trial.md) · [检查能力](docs/capabilities.md) · [验证记录](VALIDATION.md) · [历史计划与总结](docs/history/README.md)
+[24 小时稳定性测试](docs/endurance.md) · [试用与 29 项范围对照](docs/trial.md) · [检查能力](docs/capabilities.md) · [验证记录](VALIDATION.md) · [历史计划与总结](docs/history/README.md)
 
 ## 新项目首次检查
 
