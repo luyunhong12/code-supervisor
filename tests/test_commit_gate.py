@@ -1,6 +1,7 @@
 """提交门禁针对真实 Git 索引的隔离、失败传播和竞态验证。"""
 
 from pathlib import Path
+import os
 import runpy
 import shlex
 import sys
@@ -326,6 +327,7 @@ def test_snapshot_commands_propagate_failures(
     ]
     if len(calls) == 2:
         assert calls[1][1:4] == ["-m", "mypy", "src/code_supervisor"]
+        assert calls[1][-2:] == ["--cache-dir", os.devnull]
     assert (
         snapshot / "examples/frontend-demo/node_modules"
     ).resolve() == repo / "examples/frontend-demo/node_modules"

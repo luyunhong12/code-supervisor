@@ -118,3 +118,9 @@ TypeScript/TSX、Vue 类型注释及 TOML/INI 参数说明见 [注释规范](doc
 ## 许可证
 
 Supervisor 自有代码与文档采用 [MIT 许可证](LICENSE)。中文清单参考 ub-mode，保留原作者声明；各检测器保留各自的许可证。见[第三方来源与授权](THIRD_PARTY_NOTICES.md)。
+
+## 清理本地检查产物
+
+在本仓库根目录执行 `.venv/bin/python scripts/clean_generated.py` 预览已出报告的旧提交门禁 mypy 缓存。加 `--objects` 可同时预览历史 C++ 检查副本中 build 目录下的目标文件和静态库。确认没有在使用这些中间件后，加 `--apply` 才会实际清理。之后如需重新链接旧副本，请重新构建。
+
+新提交仍完整运行 mypy，不再为每次提交长期保存独立的类型缓存。检查报告、原始日志、覆盖率页面和工作区源码均保留。

@@ -140,7 +140,7 @@ def check_snapshot(root, snapshot, output):
             "--ignore-missing-imports",
             "--no-error-summary",
             "--cache-dir",
-            str(output / "mypy-cache"),
+            os.devnull,
         ],
     ]
     for command in commands:
