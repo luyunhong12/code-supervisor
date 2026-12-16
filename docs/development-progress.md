@@ -229,3 +229,7 @@ Clang-Tidy 保留 clang-analyzer、bugprone 和 performance 三组统一规则�
 ## 第五十二轮验证
 
 上一轮在独立副本检查 8 个驱动实现文件，Clang-Tidy 共记录 23 条诊断，其中有 7 条窄化转换和 1 条潜在线程安全问题，仍需人工确认。本轮 GCC 对照在默认布局下 6 次均报 TSAN-MAPPING。在隔离测试进程树使用固定地址布局后，3 次同步对照和 3 次故意竞争对照均符合预期，重新构建的驱动包两个 CTest 入口也通过。未更改系统全局设置，未验证所有线程时序。
+
+## 第五十三轮验证
+
+`cpp-mutation` 可启用 `extended = true`，增加 `<=`、`>=` 的边界收缩和函数体内布尔常量翻转。按 `cpp-mutation.json` 中的 `mutation_id` 配置 `equivalent_reviews`，每项填写 `reviewer` 和 `reason`。复核记录只用于审计，存活仍失败，过期或未匹配的记录报错。隔离复制 cpp-demo 实测两个变异，减号改加号被测试发现，`>=` 改 `>` 存活，需人工分析零值语义。

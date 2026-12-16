@@ -1,5 +1,6 @@
 """C++ 官方文档、真实构建、静态分析、覆盖率和运行时验证。"""
 
+import hashlib
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -951,11 +952,12 @@ def cpp_duplicates(root, files, options, output):
     )
 
 
-def mutation_sites(source):
-    """仅提取函数体中的 C++ 二元运算符，忽略注释、字符串和声明。
+def mutation_sites(source, extended=False):
+    """提取函数体中的 C++ 运算符及可选布尔常量。
 
     Args:
         source: 待解析的 C++ UTF-8 源码字节。
+        extended: 是否增加闭区间边界和布尔常量。
     """
     from tree_sitter import Language, Parser
     import tree_sitter_cpp
@@ -976,18 +978,26 @@ def mutation_sites(source):
         "&&": "||",
         "||": "&&",
     }
+    if extended:
+        replacements.update({"<=": "<", ">=": ">", "true": "false", "false": "true"})
     found = []
     for node in nodes(tree.root_node):
-        if node.type != "binary_expression":
+        literal = extended and node.type in {"true", "false"}
+        if not literal and node.type != "binary_expression":
             continue
         parent = node.parent
         while parent and parent.type != "function_definition":
             parent = parent.parent
         if parent is None:
             continue
-        for child in node.children:
+        if literal and not (
+            parent.child_by_field_name("body")
+            and parent.child_by_field_name("body").start_byte <= node.start_byte
+        ):
+            continue
+        for child in ([node] if literal else node.children):
             text = child.text.decode()
-            if not child.is_named and text in replacements:
+            if (literal or not child.is_named) and text in replacements:
                 found.append(
                     dict(
                         start=child.start_byte,
@@ -1022,8 +1032,12 @@ def cpp_mutation(root, files, options, output):
         if not path.is_file():
             raise CheckError(f"inputs 没有包含 {name}")
         original = path.read_bytes()
-        for site in mutation_sites(original):
-            record = dict(site, file=name)
+        digest = hashlib.sha256(original).hexdigest()
+        for site in mutation_sites(original, options.get("extended", False)):
+            identity = json.dumps([name, digest, site], sort_keys=True).encode()
+            record = dict(
+                site, file=name, mutation_id=hashlib.sha256(identity).hexdigest()
+            )
             if attempted >= options.get("max_mutants", 30):
                 record["outcome"] = "budget-exhausted"
             else:
@@ -1078,6 +1092,17 @@ def cpp_mutation(root, files, options, output):
                 finally:
                     path.write_bytes(original)
             records.append(record)
+    reviews = options.get("equivalent_reviews", {})
+    matched = set()
+    counts = {}
+    for item in records:
+        state = item["outcome"]
+        counts[state] = counts.get(state, 0) + 1
+        key = item["mutation_id"]
+        if state == "survived" and key in reviews:
+            item["equivalence_review"] = reviews[key]
+            matched.add(key)
+    stale = sorted(reviews.keys() - matched)
     issues = [
         finding(
             r["file"],
@@ -1088,16 +1113,26 @@ def cpp_mutation(root, files, options, output):
         for r in records
         if r["outcome"] == "survived"
     ]
-    incomplete = not executed or any(
-        r["outcome"] in {"error", "budget-exhausted"} for r in records
+    incomplete = (
+        bool(stale)
+        or not executed
+        or any(r["outcome"] in {"error", "budget-exhausted"} for r in records)
     )
     return dict(
         status="error" if incomplete else "fail" if issues else "pass",
         findings=issues,
         executed=executed,
         attempted=attempted,
+        generated=len(records),
+        outcome_counts=counts,
+        reviewed_equivalent=len(matched),
+        stale_reviews=stale,
         budget=options.get("max_mutants", 30),
-        reason="无有效变异、预算耗尽或执行错误" if incomplete else "",
+        reason=(
+            "等价复核与本次存活变异不匹配"
+            if stale
+            else "无有效变异、预算耗尽或执行错误" if incomplete else ""
+        ),
         evidence=save(output, "cpp-mutation", records),
         scope="有限二元算子变异；每项重新构建，不能替代所有 C++ 故障类型或 Mull 全部算子",
     )

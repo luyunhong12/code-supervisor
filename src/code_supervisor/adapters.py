@@ -160,7 +160,7 @@ OPTIONS = {
     "cpp-thread": MULTI_PACKAGE,
     "cpp-complexity": {"threshold"},
     "cpp-duplicates": {"min_lines", "min_tokens"},
-    "cpp-mutation": MULTI_PACKAGE | {"max_mutants"},
+    "cpp-mutation": MULTI_PACKAGE | {"max_mutants", "extended", "equivalent_reviews"},
     "runtime-dependencies": {"inputs", "runner", "scenarios", "architecture"},
     "business-contracts": {"inputs", "argv", "contract"},
     "acceptance": {
@@ -263,6 +263,23 @@ def validate_settings(settings):
             or not 2 <= options.get("rounds", 3) <= 1000
         ):
             raise ValueError("stability.rounds 必须为 2 至 1000 的整数")
+        if "extended" in options and type(options["extended"]) is not bool:
+            raise ValueError("extended 需要布尔值")
+        if "equivalent_reviews" in options:
+            reviews = options["equivalent_reviews"]
+            if not isinstance(reviews, dict) or not reviews:
+                raise ValueError("equivalent_reviews 需要非空映射")
+            for key, review in reviews.items():
+                if (
+                    not isinstance(key, str)
+                    or not re.fullmatch("[0-9a-f]{64}", key)
+                    or not isinstance(review, dict)
+                    or set(review) != {"reviewer", "reason"}
+                    or any(
+                        not isinstance(v, str) or not v.strip() for v in review.values()
+                    )
+                ):
+                    raise ValueError("equivalent_reviews 需要变异摘要、复核人和理由")
         if "extra_checks" in options:
             extra = options["extra_checks"]
             if (

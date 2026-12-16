@@ -397,3 +397,57 @@ def test_tidy_policy(tmp_path, monkeypatch):
     )
     with pytest.raises(CheckError, match="没有启用"):
         native.tidy_policy(dict(extra_checks=["absent"]), tmp_path)
+
+
+def test_extended_mutants():
+    """仅在函数体内变异布尔常量，支持闭区间边界。"""
+    source = b"bool g=true; bool f(int n,bool x=true){if(n>=2 && n<=3)return false; return true;}"
+    assert sorted(r["original"] for r in native.mutation_sites(source, True)) == [
+        "&&",
+        "<=",
+        ">=",
+        "false",
+        "true",
+    ]
+    assert [r["original"] for r in native.mutation_sites(source)] == ["&&"]
+
+
+def test_equivalence_evidence(tmp_path, monkeypatch):
+    """人工复核不免除存活诊断，源码变化后旧记录失效。
+
+    Args:
+        tmp_path: 变异副本。
+        monkeypatch: 模拟编译运行边界。
+    """
+    from code_supervisor.adapters import validate_settings
+
+    native_workspace(monkeypatch, tmp_path)
+    install_runner(monkeypatch, native, tmp_path, {})
+
+    def run_case(*args):
+        """模拟测试通过。
+
+        Args:
+            args: 原测试参数。
+        """
+        return 0, tmp_path / "test.log", 1
+
+    monkeypatch.setattr(native, "test_project", run_case)
+    path = tmp_path / "a.cpp"
+    path.write_text("bool f(){return true;}")
+    options = dict(extended=True)
+    args = (tmp_path, {"a.cpp": "cpp"}, options, tmp_path)
+    assert native.cpp_mutation(*args)["generated"] == 1
+    key = json.loads((tmp_path / "cpp-mutation.json").read_text())[0]["mutation_id"]
+    options["equivalent_reviews"] = {key: dict(reviewer="tester", reason="示例复核")}
+    validate_settings({"cpp-mutation": options})
+    result = native.cpp_mutation(*args)
+    assert (
+        result["reviewed_equivalent"] == 1
+        and result["status"] == "fail"
+        and result["findings"]
+    )
+    path.write_text("bool f(){return false;}")
+    assert native.cpp_mutation(*args)["stale_reviews"] == [key]
+    with pytest.raises(ValueError):
+        validate_settings({"cpp-mutation": dict(equivalent_reviews={key: {}})})
