@@ -185,7 +185,16 @@ def test_complexity_scope(project, monkeypatch, mode):
 
 
 @pytest.mark.parametrize(
-    "mode", ["api-error", "unknown-level", "below-threshold", "vulnerable"]
+    "mode",
+    [
+        "api-error",
+        "unknown-level",
+        "below-threshold",
+        "vulnerable",
+        "dns",
+        "malformed",
+        "array",
+    ],
 )
 def test_audit_report(project, monkeypatch, mode):
     """区分 npm 服务异常与未达到指定门槛的漏洞。
@@ -219,13 +228,28 @@ def test_audit_report(project, monkeypatch, mode):
                 }
             },
         }
+        if mode in {"dns", "malformed", "array"}:
+            log.write_text(
+                {
+                    "dns": "npm warn getaddrinfo EAI_AGAIN registry.example",
+                    "malformed": "bad input",
+                    "array": "[]",
+                }[mode]
+            )
+            return {"status": "fail", "returncode": 1}
         if mode == "api-error":
             data["error"] = {"message": "registry unavailable"}
         log.write_text(json.dumps(data))
         return {"status": "fail", "returncode": 1}
 
     monkeypatch.setattr(quality, "execute", run)
-    if mode in {"api-error", "unknown-level"}:
+    if mode in {"dns", "malformed", "array"}:
+        with pytest.raises(
+            CheckError,
+            match={"dns": "DNS", "malformed": "有效 JSON", "array": "报告异常"}[mode],
+        ):
+            quality.vulnerabilities(project, {}, {}, project)
+    elif mode in {"api-error", "unknown-level"}:
         with pytest.raises(CheckError):
             quality.vulnerabilities(project, {}, {}, project)
     else:
@@ -488,3 +512,46 @@ def fake_binary(*args):
         args: 被替代工具定位器的参数。
     """
     return ["fake-tool"]
+
+
+@pytest.mark.parametrize(
+    "log,blocked",
+    [
+        ("Error: listen EPERM: denied", True),
+        ("listen EACCES", True),
+        ("open EPERM", False),
+    ],
+)
+def test_mutation_execution_failure(project, monkeypatch, log, blocked):
+    """仅在监听被拒时给出对应提示，保留执行错误。
+
+    Args:
+        project: 临时工程。
+        monkeypatch: 替换工具调用。
+        log: 工具输出。
+        blocked: 是否应提示监听权限。
+    """
+
+    def run(argv, root, path, timeout):
+        """记录模拟错误。
+
+        Args:
+            argv: 工具参数。
+            root: 工程路径。
+            path: 日志文件。
+            timeout: 运行时限。
+        """
+        path.write_text(log)
+        return {"status": "error", "reason": "原始错误", "returncode": 1}
+
+    monkeypatch.setattr(quality, "execute", run)
+    result = quality.mutation(
+        project,
+        {"a.js": "javascript"},
+        {"inputs": ["a.js"], "argv": ["node", "test.js"]},
+        project,
+    )
+    assert result["status"] == "error"
+    assert ("监听权限" in result["reason"]) == blocked
+    if not blocked:
+        assert result["reason"] == "原始错误"

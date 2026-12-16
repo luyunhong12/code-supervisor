@@ -534,9 +534,17 @@ def vulnerabilities(root, files, options, output):
     )
     if result["status"] == "error":
         return result
-    data = read_json(report)
+    try:
+        data = read_json(report)
+    except json.JSONDecodeError as exc:
+        if re.search(r"\bgetaddrinfo (?:EAI_AGAIN|ENOTFOUND)\b", exc.doc):
+            raise CheckError(
+                "npm audit 无法解析 registry 域名，请检查 DNS 和网络连接，详见 npm-audit.json"
+            ) from exc
+        raise CheckError("npm audit 未返回有效 JSON，详见 npm-audit.json") from exc
     if (
-        data.get("error")
+        not isinstance(data, dict)
+        or data.get("error")
         or data.get("auditReportVersion") != 2
         or not isinstance(data.get("vulnerabilities"), dict)
         or "metadata" not in data
@@ -615,11 +623,17 @@ def mutation(root, files, options, output):
         options.get("timeout", 600),
     )
     if result["status"] != "pass":
-        return dict(
-            result,
-            status="error",
-            reason="Stryker 基线、执行或超时失败；不能以残缺报告计算通过",
+        reason = (
+            result.get("reason")
+            or "Stryker 基线、执行或超时失败；不能以残缺报告计算通过"
         )
+        log = output / "mutation.log"
+        if log.is_file():
+            with log.open("rb") as stream:
+                excerpt = stream.read(65536)
+            if re.search(rb"\blisten (?:EPERM|EACCES)\b", excerpt):
+                reason = "Stryker 监听端口被拒绝，请核对运行环境的监听权限并重跑；详见 mutation.log"
+        return dict(result, status="error", reason=reason)
     data = read_json(report)
     rows = {relative(work, name): item for name, item in data["files"].items()}
     if set(names) != set(rows):
