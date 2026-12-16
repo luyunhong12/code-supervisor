@@ -375,3 +375,56 @@ def test_ros_callback_overlap(monkeypatch, threads, expected):
         )
     assert row["checks"] == dict(discovered=True, overlap=expected)
     assert row["metrics"]["callback_threads"] == (2 if expected else 0)
+
+
+def test_tsan_controls():
+    """两类 TSan 对照的日志与退出码必须匹配，运行库失败需单独识别。"""
+    classify = script("verify_tsan.py")["classify"]
+    race = "WARNING: ThreadSanitizer: data race"
+    assert classify("sync", 0, "")["matched"]
+    assert classify("race", 66, race)["matched"]
+    assert not classify("race", 0, "")["matched"]
+    assert not classify("sync", 0, race)["matched"]
+    assert not classify("race", 66, race + " unexpected memory mapping")["matched"]
+    assert not classify("race", -11, "")["matched"]
+
+
+def test_tsan_script(monkeypatch, capsys):
+    """程序必须执行两个对照各三次，工具缺失时不能通过。
+
+    Args:
+        monkeypatch: 临时替换子进程边界。
+        capsys: 捕获结构化报告。
+    """
+    probe = script("verify_tsan.py")
+    calls = []
+
+    def run(argv, **kwargs):
+        """模拟两个对照的真实返回协议。
+
+        Args:
+            argv: 编译或测试命令。
+            kwargs: 子进程附加选项。
+        """
+        calls.append(argv)
+        if argv[0].endswith("/race"):
+            return SimpleNamespace(
+                returncode=66, stdout="WARNING: ThreadSanitizer: data race"
+            )
+        if argv[0] == "missing":
+            raise FileNotFoundError("missing")
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(probe["subprocess"], "run", run)
+    monkeypatch.setattr(sys, "argv", ["verify_tsan"])
+    assert probe["main"]() == 0
+    assert (
+        len(calls) == 8
+        and len(json.loads(capsys.readouterr().out)["observations"]) == 6
+    )
+    monkeypatch.setattr(sys, "argv", ["verify_tsan", "--compiler", "missing"])
+    assert probe["main"]() == 2
+    assert not json.loads(capsys.readouterr().out)["passed"]
+    monkeypatch.setattr(sys, "argv", ["verify_tsan", "--rounds", "0"])
+    with pytest.raises(SystemExit):
+        probe["main"]()
