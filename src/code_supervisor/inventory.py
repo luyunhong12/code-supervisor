@@ -192,6 +192,10 @@ def recommendations(report, states, configured):
                 ),
             ]
         )
+    if "java" in selected:
+        candidates.append(
+            ("java-static", "已选 Java 源码", "确认 JDK 和 Java 语言版本")
+        )
     if "javascript" in selected:
         candidates.append(("eslint", "已选前端源码", "确认 ESLint 配置和项目依赖"))
     if any(

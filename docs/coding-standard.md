@@ -127,7 +127,7 @@ def write_json(path, value):
 
 ### 5.3 配置与构建文件
 
-本工具支持 Python、C++、JavaScript/Vue/React 及相关配置；不提供 Java 检查规则。
+本工具支持 Python、C++、Java、JavaScript/Vue/React 及相关配置。Java 规则和适用范围见 [Java 接入指南](java.md)。
 配置和构建脚本解释单位、默认值、适用条件和非显然的安排，不逐行翻译语法。
 
 ### 5.4 JavaScript、Vue 与 React

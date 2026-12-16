@@ -1,6 +1,8 @@
 # Code Supervisor · 代码督导队
 
-Code Supervisor 是一个给 Python、C++ 和 JavaScript/Vue/React 工程做代码审查的命令行工具。工具装一份，每个工程用自己的 `supervisor.toml` 指定要查的代码、规则和测试。你可以直接在终端运行，拿到中文报告；整个检查过程不需要 AI 或模型密钥。
+Code Supervisor 是一个给 Python、C++、Java 和 JavaScript/Vue/React 工程做代码审查的命令行工具。工具装一份，每个工程用自己的 `supervisor.toml` 指定要查的代码、规则和测试。你可以直接在终端运行，拿到中文报告；整个检查过程不需要 AI 或模型密钥。
+
+Java 工程默认检查 Java 8 语法、空 catch 和空 if 语句。根目录有 pom.xml 时，Java 初始化模板还会添加 Maven verify。详见 [Java 接入指南](docs/java.md) 和 [多模块示例](examples/java-demo)。
 
 ## 为什么我用 Markdown
 

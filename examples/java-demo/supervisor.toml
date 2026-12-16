@@ -1,0 +1,18 @@
+version = 1
+source = ["."]
+checks = ["java-static"]
+
+[settings.java-static]
+release = 8
+
+[required]
+quick = ["java-static"]
+full = ["java-static", "maven-verify"]
+deep = ["java-static", "maven-verify"]
+
+[[commands]]
+id = "maven-verify"
+argv = ["mvn", "-B", "-ntp", "verify"]
+profile = "full"
+timeout = 600
+finding_codes = []

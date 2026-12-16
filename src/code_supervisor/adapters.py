@@ -7,6 +7,7 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "java-static": ("java", "java_static", "java", "quick", False),
     "third-party": ("vendor_audit", "audit", None, "full", False),
     "config-contracts": ("config_contracts", "contracts", None, "full", False),
     "ros2-lifecycle": ("lifecycle", "lifecycle", None, "full", False),
@@ -72,6 +73,7 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "java-static": {"release"},
     "third-party": {"directory", "packages"},
     "config-contracts": {"config", "rules"},
     "ros2-lifecycle": set(),
@@ -212,6 +214,10 @@ def validate_settings(settings):
     for name, options in settings.items():
         if not isinstance(options, dict) or set(options) - (COMMON | OPTIONS[name]):
             raise ValueError(f"{name} 含未知设置项")
+        if "release" in options and (
+            type(options["release"]) is not int or options["release"] < 8
+        ):
+            raise ValueError("java-static.release 必须是至少为 8 的整数")
         if "interface_baseline" in options:
             baseline = options["interface_baseline"]
             if not isinstance(baseline, str) or not baseline.strip():

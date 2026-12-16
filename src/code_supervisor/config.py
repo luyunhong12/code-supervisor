@@ -196,7 +196,7 @@ def validate_command(item, ids):
 
 
 def discover(root, cfg):
-    """发现范围内的 Python/C++/JavaScript/Vue/TypeScript 文件，含未跟踪文件和 Python shebang。
+    """发现范围内的 Python/C++/Java/JavaScript/Vue/TypeScript 文件，含未跟踪文件和 Python shebang。
 
     不遍历符号链接与默认生成目录；返回相对路径到语言的映射。
     路径不可读时传播 OSError，避免把扫描失败当作无问题。
@@ -244,6 +244,8 @@ def source_language(path):
     Args:
         path: 普通文件路径。
     """
+    if path.suffix == ".java":
+        return "java"
     if path.suffix in CPP_SUFFIXES:
         return "cpp"
     elif path.suffix in {

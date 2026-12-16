@@ -11,6 +11,7 @@ import subprocess
 import sys
 import uuid
 
+from .detect import java_template
 from . import __version__, RULE_SET_VERSION
 from .onboarding import (
     scaffold_frontend,
@@ -377,7 +378,7 @@ def check(args):
             root, options.get("paths", [])
         ):
             raise ValueError(
-                "扫描范围内没有 Python/C++/JavaScript/Vue/TypeScript 或已配置的参数文件，拒绝空扫描通过"
+                "扫描范围内没有 Python/C++/Java/JavaScript/Vue/TypeScript 或已配置的参数文件，拒绝空扫描通过"
             )
     output_base = (
         args.output.resolve() if args.output else root / ".generated" / "supervisor"
@@ -511,6 +512,7 @@ def main():
         choices=(
             "python",
             "cpp",
+            "java",
             "all",
             "javascript",
             "typescript",
@@ -558,6 +560,7 @@ def main():
             "auto",
             "python",
             "cpp",
+            "java",
             "all",
             "javascript",
             "typescript",
@@ -681,12 +684,14 @@ def main():
                     if args.language == "auto"
                     else args.language
                 )
-                stream.write(
-                    frontend_template(args.project, language)
-                    if language in {"javascript", "typescript", "vue", "react"}
-                    else TEMPLATE
-                )
-            if language in {"javascript", "typescript", "vue", "react"}:
+                frontend = language in {"javascript", "typescript", "vue", "react"}
+                if frontend:
+                    stream.write(frontend_template(args.project, language))
+                elif language == "java":
+                    stream.write(java_template(args.project))
+                else:
+                    stream.write(TEMPLATE)
+            if frontend:
                 scaffold_frontend(args.project, language)
             print("已创建 supervisor.toml，请确认扫描范围及测试命令。")
             return 0

@@ -314,11 +314,12 @@ def doctor(language="all", verify=False):
     """按语言列出工具和包是否可发现，不冒充真实功能测试。
 
     Args:
-        language: python、cpp 或 all；仅要求所选工具链。
+        language: python、cpp、java 或 all；仅要求所选工具链。
         verify: 是否执行外部工具的版本探针。
     """
     rows = []
     executables = {
+        "java": ("java", "javac", "mvn"),
         "python": ("pyright", "bandit", "pip-audit"),
         "cpp": (
             "cmake",
@@ -333,6 +334,7 @@ def doctor(language="all", verify=False):
         ),
     }
     packages = {
+        "java": (),
         "python": (
             "black",
             "ruff",

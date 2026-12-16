@@ -49,14 +49,14 @@ SECURITY_OVERRIDES = {
 
 
 def detect_language(project):
-    """从 package.json 推断前端框架，不加载任何项目代码。
+    """从根 POM 或 package.json 推断 Java 工程或前端框架，不加载任何项目代码。
 
     Args:
         project: 工程目录。
     """
     path = project / "package.json"
     if not path.is_file():
-        return "all"
+        return "java" if (project / "pom.xml").is_file() else "all"
     package = json.loads(path.read_text())
     dependencies = {
         **package.get("dependencies", {}),

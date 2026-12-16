@@ -43,6 +43,10 @@ def draft(root):
             features.add("C++" + version)
     checks = []
     suggestions = set()
+    if languages == {"java"} and not manifests:
+        return java_template(root)
+    if "java" in languages:
+        checks.append("java-static")
     if "python" in languages:
         checks.extend(["python-docs", "black", "ruff"])
         suggestions.update(["pyright", "python-cleanup", "mutator"])
@@ -75,7 +79,8 @@ def draft(root):
             checks.append("ros2-launch")
     if not checks:
         raise ValueError("未发现可识别的源码或包清单，请手动选择语言")
-    checks.append("parameter-docs")
+    if languages != {"java"}:
+        checks.append("parameter-docs")
     doc = tomlkit.document()
     doc.add(tomlkit.comment("扫描线索 " + ", ".join(sorted(languages | features))))
     doc.add(
@@ -87,6 +92,49 @@ def draft(root):
     doc["checks"] = checks
     doc["required"] = {"full": ["tests"], "deep": ["tests"]}
     doc["settings"] = {"parameter-docs": {"paths": []}}
+    if "java" in languages:
+        add_java_settings(root, doc)
     if manifests:
         doc["settings"]["ros2-packages"] = {"paths": manifests}
     return tomlkit.dumps(doc)
+
+
+def java_template(root):
+    """生成以 Java 8 为默认语法版本的检查配置。
+
+    Args:
+        root: 用于判断是否存在聚合 POM 的项目根目录。
+    """
+    doc = tomlkit.document()
+    doc["version"] = 1
+    doc["source"] = ["."]
+    doc["checks"] = ["java-static"]
+    doc["settings"] = {}
+    doc["required"] = {}
+    add_java_settings(root, doc)
+    return tomlkit.dumps(doc)
+
+
+def add_java_settings(root, doc):
+    """为单语言或混合工程补充 Java 语法版本和构建要求。
+
+    Args:
+        root: 用于识别根 POM 的目录。
+        doc: 待补充的配置草稿。
+    """
+    doc["settings"]["java-static"] = {"release": 8}
+    required = ["java-static"]
+    if (root / "pom.xml").is_file():
+        required.append("maven-verify")
+        doc["commands"] = [
+            dict(
+                id="maven-verify",
+                argv=["mvn", "-B", "-ntp", "verify"],
+                profile="full",
+                timeout=600,
+                finding_codes=[],
+            )
+        ]
+    doc["required"]["quick"] = ["java-static"]
+    for profile in ("full", "deep"):
+        doc["required"].setdefault(profile, []).extend(required)

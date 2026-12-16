@@ -317,6 +317,7 @@ def parameter_docs(root, files, options, output):
     configs = config_files(root, options["paths"])
     if options["paths"] and not configs:
         raise CheckError("显式配置范围内没有可检查的配置文件")
+    files = {name: lang for name, lang in files.items() if lang != "java"}
     all_files = {**files, **{name: "config" for name in configs}}
     if not all_files:
         raise CheckError("参数检查范围为空")
