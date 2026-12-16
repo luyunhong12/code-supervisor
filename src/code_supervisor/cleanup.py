@@ -16,6 +16,8 @@ def closes(statement, name):
     return (
         isinstance(statement, ast.Expr)
         and isinstance(statement.value, ast.Call)
+        and not statement.value.args
+        and not statement.value.keywords
         and ast.unparse(statement.value.func) == name + ".close"
     )
 
@@ -28,7 +30,10 @@ def protected(statement, name):
         name: 局部文件句柄变量。
     """
     if isinstance(statement, (ast.Try, ast.TryStar)):
-        return bool(statement.finalbody and closes(statement.finalbody[0], name))
+        for item in statement.finalbody:
+            if not isinstance(item, ast.Pass):
+                return closes(item, name)
+        return False
     if isinstance(statement, ast.With):
         return ast.unparse(statement.items[0].context_expr) == name
     if isinstance(statement, ast.Return):
@@ -64,6 +69,22 @@ def inspect_block(path, block):
         )
 
 
+def catches_all(expr):
+    """识别裸捕获、内置宽泛异常和包含这些异常的嵌套元组。
+
+    Args:
+        expr: 异常类型表达式，裸捕获为 None。
+    """
+    if isinstance(expr, ast.Tuple):
+        return any(catches_all(item) for item in expr.elts)
+    return expr is None or ast.unparse(expr) in {
+        "Exception",
+        "BaseException",
+        "builtins.Exception",
+        "builtins.BaseException",
+    }
+
+
 def cleanup(root, files, options, output):
     """检查文件获取与异常处理的局部语法模式。
 
@@ -77,10 +98,7 @@ def cleanup(root, files, options, output):
     for path in selected_files(root, files, options, "python"):
         tree = ast.parse((root / path).read_bytes(), filename=path)
         for node in ast.walk(tree):
-            if isinstance(node, ast.ExceptHandler) and (
-                node.type is None
-                or ast.unparse(node.type) in {"Exception", "BaseException"}
-            ):
+            if isinstance(node, ast.ExceptHandler) and catches_all(node.type):
                 if all(
                     isinstance(stmt, ast.Pass)
                     or (
