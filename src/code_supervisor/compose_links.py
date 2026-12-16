@@ -57,6 +57,14 @@ def compose(root, files, options, output):
             raise CheckError("depends_on 格式无效")
         graph.add(name, *deps)
         for dep, condition in deps.items():
+            if not isinstance(condition, dict) or condition.get(
+                "condition", "service_started"
+            ) not in {
+                "service_started",
+                "service_healthy",
+                "service_completed_successfully",
+            }:
+                raise CheckError(f"{name} 到 {dep} 的依赖条件无效")
             if dep not in services:
                 issues.append(
                     finding(
@@ -69,6 +77,11 @@ def compose(root, files, options, output):
                     health.get("disable")
                     or not health.get("test")
                     or health["test"] == ["NONE"]
+                    or isinstance(health["test"], list)
+                    and (
+                        len(health["test"]) < 2
+                        or health["test"][0] not in {"CMD", "CMD-SHELL"}
+                    )
                 ):
                     issues.append(
                         finding(

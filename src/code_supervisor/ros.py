@@ -35,6 +35,13 @@ def field_issues(path, lines):
                 "无法识别接口字段，需核对类型、名称和数组声明",
             )
             continue
+        if re.search(r"(?:<=0+(?:\[|$)|\[(?:<=)?0+\]$)", match[1]):
+            yield finding(
+                path,
+                number,
+                "ROS-FIELD-BOUND",
+                "固定数组长度和序列或字符串上限须大于零",
+            )
         name = match[2]
         if name in names:
             yield finding(

@@ -57,3 +57,23 @@ def test_java_evidence(tmp_path, monkeypatch):
     pit.write_text(pit.read_text().replace("NO_COVERAGE", "TIMED_OUT"))
     with pytest.raises(CheckError, match="状态"):
         mutation(*args)
+
+
+def test_jacoco_branch_summary(tmp_path):
+    """分支逐行统计不一致时拒绝继续。
+
+    Args:
+        tmp_path: 生产源码目录。
+    """
+    from xml.etree import ElementTree
+    from code_supervisor.java.evidence import branch_counts
+
+    report = ElementTree.fromstring(
+        '<report><package name="demo"><sourcefile name="A.java"><line nr="1" cb="1" mb="2"/></sourcefile></package><counter type="BRANCH" covered="1" missed="2"/></report>'
+    )
+    missing = []
+    assert branch_counts(report, tmp_path, missing) == (1, 3)
+    assert missing[0]["missed"] == 2
+    report.find("counter").set("covered", "2")
+    with pytest.raises(CheckError, match="分支汇总"):
+        branch_counts(report, tmp_path, [])

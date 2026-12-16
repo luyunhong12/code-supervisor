@@ -47,3 +47,22 @@ services:
     nginx.write_text("proxy_pass http://$target;")
     with pytest.raises(CheckError):
         compose(*args)
+
+
+def test_compose_condition(tmp_path):
+    """拒绝拼错的健康依赖条件。
+
+    Args:
+        tmp_path: 独立部署清单。
+    """
+    (tmp_path / "stack.yml").write_text(
+        "services: {ui: {depends_on: {api: {condition: healthy}}}, api: {}}"
+    )
+    (tmp_path / "proxy.conf").write_text("proxy_pass http://api;")
+    with pytest.raises(CheckError, match="依赖条件"):
+        compose(
+            tmp_path,
+            {},
+            dict(proxy="ui", compose="stack.yml", nginx="proxy.conf"),
+            tmp_path,
+        )

@@ -403,3 +403,24 @@ def test_auto_java_build_evidence(tmp_path, monkeypatch):
     source.write_text("class Demo { int count() { return 1; } }")
     assert invoke(monkeypatch, *args, "--run-commands") == 0
     assert (project / "build/Demo.class").is_file()
+
+
+def test_doctor_wrapper(tmp_path, monkeypatch, capsys):
+    """工程环境预检不执行 Wrapper，拒绝缺失的执行权限。
+
+    Args:
+        tmp_path: Gradle 工程。
+        monkeypatch: 命令行参数替换。
+        capsys: 命令输出捕获。
+    """
+    (tmp_path / "build.gradle").touch()
+    wrapper = tmp_path / "gradlew"
+    wrapper.write_text("#!/bin/sh\ntouch should-not-run\n")
+    args = ("doctor", "--language", "java", "--project", tmp_path, "--verify")
+    assert invoke(monkeypatch, *args) == 2
+    capsys.readouterr()
+    wrapper.chmod(0o755)
+    assert invoke(monkeypatch, *args) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert {r["tool"] for r in rows} == {"java", "javac", "./gradlew"}
+    assert not (tmp_path / "should-not-run").exists()

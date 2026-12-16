@@ -41,3 +41,17 @@ def test_gateway_binding(tmp_path):
     )
     with pytest.raises(CheckError):
         routing(tmp_path, options)
+
+
+def test_integer_route():
+    """静态路径值需要能绑定为 Java 的整型参数。"""
+    endpoint = dict(
+        path="/item/{id}", service="api", verb="GET", params=["PathVariable:id:Integer"]
+    )
+    for value in ("1", "-2147483648", "{}", "unknown", "2147483648"):
+        reason = mismatch(
+            dict(path="/v1/item/" + value, verb="GET", params=[]),
+            [("/v1", 1, "api")],
+            [endpoint],
+        )
+        assert bool(reason) == (value in {"unknown", "2147483648"})

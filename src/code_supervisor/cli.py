@@ -304,6 +304,10 @@ def write_report(output, report):
                 lines.append(
                     f"  {label}覆盖率 " + ("未知" if value is None else f"{value:.2f}%")
                 )
+            for gap in details.get("uncovered_branch_lines", []):
+                lines.append(
+                    f"  {gap['file']}:{gap['line']} 未命中 {gap['missed']} 个分支"
+                )
             for line in details["uncovered_lines"]:
                 lines.append(f"  未覆盖 {line['file']}:{line['line']}")
         if result.get("gate_status"):
@@ -572,7 +576,7 @@ def dispatch():
     environment.add_argument(
         "--verify", action="store_true", help="执行 Python/C++ 外部工具版本探针"
     )
-    environment.add_argument("--project", type=Path, default=Path.cwd())
+    environment.add_argument("--project", type=Path)
     setup = sub.add_parser("setup", help="输出前端依赖安装计划；--install 才执行")
     setup.add_argument("project", type=Path)
     setup.add_argument(
@@ -695,7 +699,13 @@ def dispatch():
                 "react",
                 "frontend",
             }:
-                return frontend_doctor(args.project.resolve(), args.language)
+                return frontend_doctor(
+                    (args.project or Path.cwd()).resolve(), args.language
+                )
+            if args.language == "java" and args.project:
+                return doctor(
+                    "java", verify=args.verify, project=args.project.resolve()
+                )
             return (
                 doctor(args.language, verify=True)
                 if args.verify

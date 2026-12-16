@@ -4,7 +4,7 @@ from collections import Counter
 import re
 
 from .checks import finding
-from .java.evidence import line_counts, read_xml
+from .java.evidence import branch_counts, line_counts, read_xml
 from .java.project import production_modules
 from .process import execute, junit_counts
 from .tasks import CheckError, snapshot
@@ -64,7 +64,8 @@ def coverage(root, files, options, output):
     rates = {}
     issues = []
     missing = []
-    hits = lines = 0
+    hits = lines = branch_hits = branches = 0
+    branch_gaps = []
     for module, expected in modules.items():
         target = work / module / "target"
         suites = list((target / "surefire-reports").glob("TEST-*.xml"))
@@ -77,6 +78,9 @@ def coverage(root, files, options, output):
             totals.update(counts)
         report = read_xml(target / "site/jacoco/jacoco.xml", "report")
         hit, size = line_counts(report, module / "src/main/java", expected, missing)
+        bh, total = branch_counts(report, module / "src/main/java", branch_gaps)
+        branch_hits += bh
+        branches += total
         hits += hit
         lines += size
         rate = rates[str(module)] = 100 * hit / size
@@ -99,7 +103,12 @@ def coverage(root, files, options, output):
         tests_skipped=0,
         coverage=100 * hits / lines,
         package_coverage=rates,
-        coverage_details=dict(branches=None, functions=None, uncovered_lines=missing),
+        coverage_details=dict(
+            branches=100 * branch_hits / branches if branches else None,
+            functions=None,
+            uncovered_lines=missing,
+            uncovered_branch_lines=branch_gaps,
+        ),
     )
 
 

@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 import importlib.metadata
 import json
+import os
 import re
 import subprocess
 import sys
@@ -342,12 +343,13 @@ def verify_gcov(rows):
         )
 
 
-def doctor(language="all", verify=False):
+def doctor(language="all", verify=False, project=None):
     """按语言列出工具和包是否可发现，不冒充真实功能测试。
 
     Args:
         language: python、cpp、java 或 all；仅要求所选工具链。
         verify: 是否执行外部工具的版本探针。
+        project: 可选的 Java 工程目录，按实际构建入口检查环境。
     """
     rows = []
     executables = {
@@ -382,6 +384,33 @@ def doctor(language="all", verify=False):
         ),
         "cpp": ("lizard", "tree-sitter", "tree-sitter-c", "tree-sitter-cpp"),
     }
+    if language == "java" and project is not None:
+        from .detect import java_builds
+
+        launchers = {item["argv"][0] for item in java_builds(project)}
+        if not launchers:
+            rows.append(
+                dict(
+                    tool="java-build",
+                    available=False,
+                    reason="未找到 Maven 或 Gradle 入口，请核对自定义构建",
+                )
+            )
+        tools = ["java", "javac"]
+        for launcher in sorted(launchers):
+            if launcher.startswith("./"):
+                path = project / launcher
+                rows.append(
+                    dict(
+                        tool=launcher,
+                        available=path.is_file() and os.access(path, os.X_OK),
+                        source="wrapper",
+                        note="仅核对执行权限，未运行工程脚本",
+                    )
+                )
+            else:
+                tools.append(launcher)
+        executables["java"] = tuple(tools)
     groups = ("python", "cpp", "java") if language == "all" else (language,)
     for name in dict.fromkeys(name for group in groups for name in executables[group]):
         try:

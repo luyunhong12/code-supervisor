@@ -423,11 +423,14 @@ class PythonIndex:
                     "time.sleep",
                     "subprocess.run",
                     "subprocess.call",
+                    "subprocess.check_call",
+                    "subprocess.check_output",
                     "input",
                     "os.system",
                 } or target.split(".")[-1] in {
                     "join",
                     "wait_for_service",
+                    "wait_for_server",
                     "spin_until_future_complete",
                 }
                 if (
@@ -597,7 +600,7 @@ class CppIndex:
                 head = re.split(r"->|\.", target)[0]
                 callee = None if head in local else self.resolve(node, target)
                 blocked = re.search(
-                    r"(?:^|::|->|\.)(?:sleep|sleep_for|sleep_until|usleep|join|wait|wait_for|wait_until|wait_for_service|spin_until_future_complete)$",
+                    r"(?:^|::|->|\.)(?:sleep|sleep_for|sleep_until|usleep|nanosleep|clock_nanosleep|pthread_join|join|wait|wait_for|wait_until|wait_for_service|wait_for_action_server|spin_until_future_complete)$",
                     target,
                 )
                 yield node.start_point.row + 1, target, callee, bool(

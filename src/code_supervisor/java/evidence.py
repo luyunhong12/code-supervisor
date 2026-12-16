@@ -179,3 +179,38 @@ def line_counts(report, source, expected, missing):
     ):
         raise CheckError("JaCoCo 文件集或逐行统计不完整")
     return len(hits), len(lines)
+
+
+def branch_counts(report, source, missing):
+    """从 JaCoCo 行记录交叉核对分支统计。无分支时不产生虚假百分比。
+
+    Args:
+        report: 当前模块的 JaCoCo XML 根元素。
+        source: 模块源码目录。
+        missing: 接收未命中分支的行和计数。
+    """
+    hits = misses = 0
+    for package in report.findall("package"):
+        for file in package.findall("sourcefile"):
+            name = (source / package.attrib["name"] / file.attrib["name"]).as_posix()
+            for row in file.findall("line"):
+                if ("cb" in row.attrib) != ("mb" in row.attrib):
+                    raise CheckError("JaCoCo 分支字段缺失")
+                hit = int(row.get("cb", "0"))
+                miss = int(row.get("mb", "0"))
+                if min(hit, miss) < 0:
+                    raise CheckError("JaCoCo 分支计数为负数")
+                hits += hit
+                misses += miss
+                if miss:
+                    missing.append(
+                        dict(file=name, line=int(row.attrib["nr"]), missed=miss)
+                    )
+    counters = report.findall("counter[@type='BRANCH']")
+    if (hits or misses or counters) and (
+        len(counters) != 1
+        or int(counters[0].attrib["covered"]) != hits
+        or int(counters[0].attrib["missed"]) != misses
+    ):
+        raise CheckError("JaCoCo 分支汇总与逐行记录不一致")
+    return hits, hits + misses

@@ -85,6 +85,43 @@ def catches_all(expr):
     }
 
 
+def async_calls(path, function):
+    """查找协程中直接调用的同步阻塞函数，跳过嵌套函数体。
+
+    Args:
+        path: 相对源码名。
+        function: 当前异步函数的语法节点。
+    """
+    stack = list(function.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+        ):
+            continue
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+        ):
+            target = node.func.value.id + "." + node.func.attr
+            if target in {
+                "time.sleep",
+                "subprocess.run",
+                "subprocess.call",
+                "subprocess.check_call",
+                "subprocess.check_output",
+                "os.system",
+            }:
+                yield finding(
+                    path,
+                    node.lineno,
+                    "PY-ASYNC-BLOCK",
+                    f"协程直接调用 {target}，请确认是否会阻塞事件循环",
+                )
+        stack.extend(ast.iter_child_nodes(node))
+
+
 def cleanup(root, files, options, output):
     """检查文件获取与异常处理的局部语法模式。
 
@@ -98,6 +135,8 @@ def cleanup(root, files, options, output):
     for path in selected_files(root, files, options, "python"):
         tree = ast.parse((root / path).read_bytes(), filename=path)
         for node in ast.walk(tree):
+            if isinstance(node, ast.AsyncFunctionDef):
+                issues.extend(async_calls(path, node))
             if isinstance(node, ast.ExceptHandler) and catches_all(node.type):
                 if all(
                     isinstance(stmt, ast.Pass)
@@ -122,5 +161,5 @@ def cleanup(root, files, options, output):
     return dict(
         status="fail" if issues else "pass",
         findings=issues,
-        scope="仅识别直接 open 赋值后的局部清理模式与空宽泛异常处理，不推断跨函数所有权、别名和所有控制流分支",
+        scope="仅识别直接 open 赋值后的局部清理模式、协程直接阻塞与空宽泛异常处理，不推断跨函数所有权、别名和所有控制流分支",
     )

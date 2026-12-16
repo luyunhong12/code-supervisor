@@ -8,6 +8,8 @@
 
 完整安装使用 `bash scripts/bootstrap.sh all`，包括 JavaScript 解析依赖。仅执行 Java 基础检查不需要前端工具链。Maven 业务依赖仍需可用的本地缓存或仓库连接。`doctor --language java --verify` 会检查 Java、javac 和 Maven，JDK 低于 17 或无法识别版本时报告错误。
 
+可用 `supervisor doctor --language java --project /工程路径 --verify` 按构建清单查询环境。对工程内 Wrapper 只核对存在性和执行权限，不执行脚本。Maven 专项检查仍需独立的 mvn。
+
 ## 自动构建与结果判定
 
 新生成的配置会递归收集 Maven 与 Gradle 构建文件。full 和 deep 要求执行 Maven verify 或 Gradle build。普通子目录使用 -f 或 -p 指定目标，优先使用最近的 mvnw 或 gradlew。仅直接声明的 Maven 子模块去重，Gradle 子工程可能重复执行。没有构建入口时，请在配置中添加名为 java-build 的编译命令。已有手写配置请自行核对 required。
@@ -134,6 +136,10 @@ compose-links 读取单个 Compose 文件和一份 Nginx 代理配置。设置�
 检查器核对 depends_on 服务、循环依赖、service_healthy 所需的显式健康测试，以及 proxy_pass 指向的服务、共享网络和容器 TCP 端口。示例中 18080:8080 的 18080 是主机端口，容器间调用应使用 gateway:8080。此规则要求 ports 或 expose 明确列出目标端口，属于可选项目规范。镜像自带的健康检查和未列出的监听端口需要人工核对。
 
 仅支持静态直接代理，不展开 include、upstream、环境变量或多个 Compose 文件。检查不会拉取镜像、启动容器、解析真实 DNS 或探测服务可用性。
+
+## 分支与路径参数
+
+java-coverage 同时核对 JaCoCo 逐行分支数和模块汇总。没有分支时百分比显示未知，minimum 仍是行覆盖率门槛。java-http 对静态十进制 int 和 long 路径变量检查格式和范围，动态段和百分号编码需复核。请求 URL 的片段不会计入查询参数，额外识别 axios.head 和 axios.options。
 
 ## 数据库与响应样本
 

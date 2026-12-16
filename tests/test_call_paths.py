@@ -668,3 +668,48 @@ def test_class_target_ambiguous(tmp_path, extra):
         "class Worker:\n @staticmethod\n def tick(): pass\n" + extra
     )
     assert PythonIndex(tmp_path, ["work.py"]).exported("work.Worker.tick")[1] is None
+
+
+def test_async_blocks(tmp_path):
+    """识别协程内直接阻塞，避免对嵌套同步函数误报。
+
+    Args:
+        tmp_path: 临时源码目录。
+    """
+    source = "async def task():\n def nested(): time.sleep(1)\n await asyncio.sleep(0)\n subprocess.run(['job'])"
+    row = review(tmp_path, {"app.py": source}, "python-cleanup")
+    assert [(item["rule"], item["line"]) for item in row["findings"]] == [
+        ("PY-ASYNC-BLOCK", 4)
+    ]
+
+
+def test_action_wait(tmp_path):
+    """确认等待 Action 服务的回调可被定位。
+
+    Args:
+        tmp_path: 临时源码目录。
+    """
+    row = review(
+        tmp_path,
+        {"app.py": "def tick(): client.wait_for_server()\nnode.create_timer(1,tick)"},
+    )
+    assert row["calls"]["blocking"] == 1
+
+
+def test_zero_bounds():
+    """验证接口字段上限不能为零。"""
+    from code_supervisor.ros import field_issues
+
+    rows = list(
+        field_issues(
+            "A.msg",
+            [
+                "string<=0 a",
+                "int32[<=0] b",
+                "int32[0] c",
+                "int32[] d",
+                "string<=10 label",
+            ],
+        )
+    )
+    assert [r["line"] for r in rows] == [1, 2, 3]

@@ -72,6 +72,28 @@ def mismatch(call, routes, endpoints):
             matches.append(endpoint)
     if len(matches) != 1:
         return f"{service} 未匹配唯一 Controller 方法"
+    endpoint = matches[0]
+    bindings = {
+        item.split(":")[1]: item.split(":")[2]
+        for item in endpoint["params"]
+        if item.startswith("PathVariable:")
+    }
+    for template, value in zip(endpoint["path"].split("/")[1:], parts):
+        key = template.strip("{}")
+        kind = bindings.get(key)
+        if (
+            template.startswith("{")
+            and kind in {"int", "Integer", "long", "Long"}
+            and "{" not in value
+            and "%" not in value
+        ):
+            bits = 32 if kind in {"int", "Integer"} else 64
+            limit = 1 << (bits - 1)
+            if (
+                not re.fullmatch(r"[+-]?[0-9]+", value)
+                or not -limit <= int(value) < limit
+            ):
+                return f"路径参数 {key} 无法按 {kind} 绑定"
     required = {
         item.split(":")[1]
         for item in matches[0]["params"]

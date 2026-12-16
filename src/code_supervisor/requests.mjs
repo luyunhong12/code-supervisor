@@ -79,7 +79,7 @@ function inspect(file) {
   function visit(node) {
     if (ts.isCallExpression(node)) {
       const callee = node.expression.getText(source);
-      const match = /^(axios|request)(?:\.(get|post|delete|put|patch|request))?$/.exec(callee);
+      const match = /^(axios|request)(?:\.(get|post|delete|put|patch|head|options|request))?$/.exec(callee);
       if (match) {
         const verb = match[2] === 'request' ? undefined : match[2];
         const config = object(node.arguments[verb ? (['post','put','patch'].includes(verb) ? 2 : 1) : 0]);
@@ -87,7 +87,10 @@ function inspect(file) {
         if (method && !ts.isStringLiteralLike(method)) throw Error('动态 HTTP 方法');
         const path = url(verb ? node.arguments[0] : config.get('url'));
         if (!path.startsWith('/') || path.startsWith('//') || config.has('baseURL')) throw Error('需要明确的网关相对路径');
-        const [target, query] = path.split('?');
+        const address = path.split('#', 1)[0];
+        const separator = address.indexOf('?');
+        const target = separator < 0 ? address : address.slice(0, separator);
+        const query = separator < 0 ? '' : address.slice(separator + 1);
         const params = [...object(config.get('params')).keys(), ...new URLSearchParams(query).keys()];
         calls.push({line:source.getLineAndCharacterOfPosition(node.getStart()).line+1, path:target,
           verb:(verb ?? method?.text ?? 'get').toUpperCase(), params});
