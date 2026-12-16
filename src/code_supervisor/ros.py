@@ -290,6 +290,9 @@ def declarations(path, function, uses):
             uses.setdefault(key, []).append(call.start_point.row + 1)
         if method[1] != function:
             continue
+        wrapped = re.fullmatch(r'std::string\(\s*("[^"\\]*")\s*\)', default)
+        if wrapped:
+            default = wrapped[1]
         if default in {"true", "false"}:
             value = default == "true"
         elif re.fullmatch(r'-?\d+(?:\.\d+)?|"[^"\\]*"', default):
@@ -297,6 +300,35 @@ def declarations(path, function, uses):
         else:
             value = None
         yield call.start_point.row + 1, key, value
+
+
+def parameter_map(mapping):
+    """将嵌套参数转成点分名称，拒绝重复路径和循环引用。
+
+    Args:
+        mapping: 单节点的 ros__parameters 映射。
+    """
+    result = {}
+    seen = set()
+    stack = [("", mapping)]
+    while stack:
+        prefix, group = stack.pop()
+        if not isinstance(group, dict) or not group or id(group) in seen:
+            raise CheckError("参数组为空、无效或包含重复映射引用")
+        seen.add(id(group))
+        for key, value in group.items():
+            if not isinstance(key, str) or any(
+                not part.strip() for part in key.split(".")
+            ):
+                raise CheckError("参数键需要非空名称")
+            name = prefix + key
+            if isinstance(value, dict):
+                stack.append((name + ".", value))
+            elif name in result:
+                raise CheckError(f"参数路径展开后重复 {name}")
+            else:
+                result[name] = value
+    return result
 
 
 def ros_parameters(root, files, options, output):
@@ -330,14 +362,13 @@ def ros_parameters(root, files, options, output):
             return result
 
     data = yaml.load(inside(root, config).read_text(), Loader=UniqueLoader)
-    params = data[node]["ros__parameters"]
-    if (
-        not isinstance(params, dict)
-        or not params
-        or not all(isinstance(k, str) for k in params)
-    ):
-        raise CheckError("需要非空、扁平的 ros__parameters 映射")
+    params = parameter_map(data[node]["ros__parameters"])
     declared, issues, manual = {}, [], []
+    missing = sorted(set(options.get("required_parameters", [])) - params.keys())
+    for key in missing:
+        issues.append(
+            finding(config, 1, "ROS-MISSING-PARAMETER", f"参数文件未显式设置 {key}")
+        )
     uses, overrides = {}, []
     dynamic = False
     for line, name, default in declarations(
@@ -393,6 +424,7 @@ def ros_parameters(root, files, options, output):
         "parameters",
         dict(
             declarations=declared,
+            missing_required=missing,
             usage_lines=uses,
             without_usage=unused,
             overridden_defaults=sorted(overrides),
@@ -406,5 +438,5 @@ def ros_parameters(root, files, options, output):
         exceptions=manual,
         evidence=evidence,
         reason="存在动态参数名，无法核实全部配置" if dynamic else "",
-        scope=f"单节点扁平配置，{len(declared)-len(unused)}/{len(declared)} 项声明有返回值使用或读取证据，{len(overrides)} 个同类型默认值被覆盖，不证明运行时生效",
+        scope=f"单节点参数配置（含嵌套映射），{len(declared)-len(unused)}/{len(declared)} 项声明有返回值使用或读取证据，{len(overrides)} 个同类型默认值被覆盖，不证明运行时生效",
     )

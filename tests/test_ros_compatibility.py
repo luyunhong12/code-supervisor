@@ -59,3 +59,75 @@ def test_managed_states():
             bool(list(ros_issues({"ros_states": {"demo": states.split()}}, options)))
             == invalid
         )
+
+
+def test_nested_parameters(tmp_path):
+    """核对跨层类型和必须显式提供的参数，默认值不能替代项目要求。
+
+    Args:
+        tmp_path: 独立项目目录。
+    """
+    from code_supervisor.ros import ros_parameters
+
+    (tmp_path / "a.py").write_text(
+        "node.declare_parameter('link.port',42)\nnode.declare_parameter('mode',1)"
+    )
+    config = tmp_path / "a.yaml"
+    config.write_text("demo:\n  ros__parameters:\n    link:\n      port: true\n")
+    options = dict(
+        source="a.py",
+        config="a.yaml",
+        node="demo",
+        required_parameters=["link.port", "mode"],
+    )
+    validate_settings({"ros2-parameters": options})
+    row = ros_parameters(tmp_path, {"a.py": "python"}, options, tmp_path)
+    assert {issue["rule"] for issue in row["findings"]} == {
+        "ROS-TYPE",
+        "ROS-MISSING-PARAMETER",
+    }
+    config.write_text(
+        "demo:\n  ros__parameters:\n    link:\n      port: 42\n    mode: 1\n"
+    )
+    assert (
+        ros_parameters(tmp_path, {"a.py": "python"}, options, tmp_path)["status"]
+        == "pass"
+    )
+    with pytest.raises(ValueError):
+        validate_settings(
+            {"ros2-parameters": dict(options, required_parameters=["a", "a"])}
+        )
+
+
+def test_conflicting_parameters():
+    """展开不能静默覆盖同名路径或无限递归。"""
+    from code_supervisor.ros import parameter_map
+
+    loop = {}
+    loop["link"] = loop
+    for value in (
+        loop,
+        {"link": {"port": 1}, "link.port": 2},
+        {"link": {}},
+        {"a..b": 1},
+    ):
+        with pytest.raises(CheckError):
+            parameter_map(value)
+
+
+def test_wrapped_default(tmp_path):
+    """明确构造的字符串可核对类型，运行期表达式仍需复核。
+
+    Args:
+        tmp_path: 临时 C++ 源码目录。
+    """
+    from code_supervisor.ros import declarations
+
+    path = tmp_path / "a.cpp"
+    path.write_text(
+        'void f(){ setting("a",std::string("active")); setting("b",std::string(get())); }'
+    )
+    assert list(declarations(path, "setting", {})) == [
+        (1, "a", "active"),
+        (1, "b", None),
+    ]

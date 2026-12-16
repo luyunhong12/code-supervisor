@@ -98,7 +98,14 @@ OPTIONS = {
     },
     "ros2-graph": {"require_peers"},
     "ros2-launch": set(),
-    "ros2-parameters": {"source", "config", "node", "function", "require_usage"},
+    "ros2-parameters": {
+        "source",
+        "config",
+        "node",
+        "function",
+        "require_usage",
+        "required_parameters",
+    },
     "stability": {
         "inputs",
         "argv",
@@ -355,6 +362,15 @@ def validate_settings(settings):
         ):
             raise ValueError("ros2-graph.require_peers 必须为布尔值")
         if name == "ros2-parameters":
+            if "required_parameters" in options:
+                keys = options["required_parameters"]
+                if (
+                    not isinstance(keys, list)
+                    or not keys
+                    or any(not isinstance(k, str) or not k.strip() for k in keys)
+                    or len(set(keys)) != len(keys)
+                ):
+                    raise ValueError("required_parameters 需要不重复的非空参数名列表")
             if type(options.get("require_usage", False)) is not bool:
                 raise ValueError("ros2-parameters.require_usage 必须为布尔值")
             for key in ("source", "config", "node", "function"):
