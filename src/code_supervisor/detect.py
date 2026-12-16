@@ -1,9 +1,9 @@
 """识别工程结构并生成可审阅的配置草稿。"""
 
 import re
-from xml.etree import ElementTree
 import tomlkit
 from .config import walk, source_language
+from .java.project import java_release
 
 
 def draft(root):
@@ -114,41 +114,6 @@ def java_template(root):
     doc["required"] = {}
     add_java_settings(root, doc)
     return tomlkit.dumps(doc)
-
-
-def java_release(root):
-    """只读取根 POM 的显式 Java 版本，未知时保留默认值。
-
-    Args:
-        root: 项目目录。
-    """
-    pom = root / "pom.xml"
-    if pom.is_file() and not pom.is_symlink():
-        try:
-            props = ElementTree.parse(pom).getroot().find("{*}properties")
-        except ElementTree.ParseError:
-            return 8
-        if props is not None:
-            for key in (
-                "maven.compiler.release",
-                "maven.compiler.source",
-                "java.version",
-            ):
-                raw = props.findtext("{*}" + key, "").strip()
-                if raw.startswith("${") and raw.endswith("}"):
-                    raw = next(
-                        (
-                            (item.text or "").strip()
-                            for item in props
-                            if item.tag.split("}")[-1] == raw[2:-1]
-                        ),
-                        "",
-                    )
-                if re.fullmatch(r"[1-9][0-9]?", raw) and int(raw) >= 8:
-                    return int(raw)
-                if raw == "1.8":
-                    return 8
-    return 8
 
 
 def add_java_settings(root, doc):

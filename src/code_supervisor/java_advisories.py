@@ -4,32 +4,9 @@ import json
 from urllib.request import Request, urlopen
 
 from .checks import finding
-from .java_quality import production_modules
+from .java.project import dependencies, production_modules
 from .java_testing import run_maven
 from .tasks import CheckError, save
-
-
-def dependencies(tree, public_groups):
-    """递归读取子依赖，包括测试与传递依赖，排除根项目本身。
-
-    Args:
-        tree: dependency:tree 的 JSON 节点。
-        public_groups: 用户授权发送至 OSV 的精确 groupId 集合。
-    """
-    if not isinstance(tree, dict) or not isinstance(tree.get("children", []), list):
-        raise CheckError("依赖树节点无效")
-    for child in tree.get("children", []):
-        group, artifact, version = (
-            child[key] for key in ("groupId", "artifactId", "version")
-        )
-        if not all(
-            isinstance(v, str) and v.strip() for v in (group, artifact, version)
-        ):
-            raise CheckError("依赖坐标不完整")
-        if group not in public_groups:
-            raise CheckError(f"未授权查询分组 {group}，未发送本次依赖清单")
-        yield f"{group}:{artifact}", version
-        yield from dependencies(child, public_groups)
 
 
 def query_osv(packages, timeout):

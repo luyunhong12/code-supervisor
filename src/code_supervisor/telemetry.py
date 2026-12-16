@@ -1,10 +1,10 @@
 """核对仿真端和消费端观测到的消息与 Java DTO 的字段契约。"""
 
 import math
-from pathlib import Path
 import uuid
 
 from .checks import finding
+from .java import SPRING_INDEX
 from .runtime_contracts import read_json, workspace
 from .tasks import CheckError, argv, run, save
 
@@ -92,7 +92,7 @@ def messages(root, files, options, output):
             "java",
             "--class-path",
             str(output),
-            str(Path(__file__).with_name("SpringIndex.java")),
+            str(SPRING_INDEX),
             str(manifest),
             str(index),
             str(options.get("release", 8)),

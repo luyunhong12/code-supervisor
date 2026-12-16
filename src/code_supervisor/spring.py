@@ -10,6 +10,7 @@ import yaml
 
 from .checks import finding
 from .config import inside
+from .java import SPRING_INDEX
 from .process import execute
 from .tasks import CheckError, selected_files
 
@@ -97,7 +98,7 @@ def spring(root, files, options, output):
             "java",
             "--class-path",
             str(output),
-            str(Path(__file__).with_name("SpringIndex.java")),
+            str(SPRING_INDEX),
             str(manifest),
             str(index),
             str(options.get("release", 8)),

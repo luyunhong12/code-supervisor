@@ -4,7 +4,8 @@ from collections import Counter
 import re
 
 from .checks import finding
-from .java_quality import production_modules, read_xml
+from .java.evidence import line_counts, read_xml
+from .java.project import production_modules
 from .process import execute, junit_counts
 from .tasks import CheckError, snapshot
 
@@ -28,51 +29,6 @@ def run_maven(root, options, output, goals):
         options.get("timeout", 900),
         finding_codes=(),
     )
-
-
-def line_counts(report, source, expected, missing):
-    """从逐行证据计算覆盖率，核对模块汇总。
-
-    Args:
-        report: JaCoCo 报告根元素。
-        source: 模块生产源码目录的相对路径。
-        expected: 扫描范围内需要覆盖的文件集合。
-        missing: 接收未覆盖行位置的列表。
-    """
-    seen = set()
-    hits = set()
-    lines = set()
-    for package in report.findall("package"):
-        for file in package.findall("sourcefile"):
-            name = (source / package.attrib["name"] / file.attrib["name"]).as_posix()
-            if name in seen or name not in expected:
-                raise CheckError(f"JaCoCo 范围外或重复文件 {name}")
-            seen.add(name)
-            for row in file.findall("line"):
-                key = (name, int(row.attrib["nr"]))
-                covered, missed = int(row.attrib["ci"]), int(row.attrib["mi"])
-                if (
-                    key in lines
-                    or key[1] <= 0
-                    or min(covered, missed) < 0
-                    or not covered + missed
-                ):
-                    raise CheckError("JaCoCo 行记录无效")
-                lines.add(key)
-                if covered:
-                    hits.add(key)
-                else:
-                    missing.append(dict(file=name, line=key[1]))
-    counters = report.findall("counter[@type='LINE']")
-    if (
-        seen != expected
-        or not lines
-        or len(counters) != 1
-        or int(counters[0].attrib["covered"]) != len(hits)
-        or int(counters[0].attrib["missed"]) != len(lines) - len(hits)
-    ):
-        raise CheckError("JaCoCo 文件集或逐行统计不完整")
-    return len(hits), len(lines)
 
 
 def coverage(root, files, options, output):

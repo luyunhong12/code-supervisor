@@ -35,6 +35,12 @@ for name in ("call_index", "cleanup", "config_contracts", "cpp_flow", "detect",
              "lifecycle", "lock_order", "resources", "ros_callbacks", "translation",
              "trends", "vendor_audit"):
     assert files("code_supervisor").joinpath(name + ".py").is_file(), name
+for name in ("JavaAudit.java", "SpringIndex.java"):
+    assert files("code_supervisor.java").joinpath(name).is_file(), name
+java_project = Path("java-smoke").resolve()
+java_project.mkdir()
+(java_project / "Sample.java").write_text("class Sample {}")
+subprocess.run([sys.executable, "-m", "code_supervisor.cli", "check", str(java_project), "--auto"], check=True)
 draft = Path("draft").resolve()
 draft.mkdir()
 (draft / "app.py").write_text("raise RuntimeError('must not run')\n")

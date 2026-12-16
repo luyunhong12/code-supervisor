@@ -2,8 +2,10 @@
 
 from pathlib import Path
 
-from .checks import finding
-from .process import execute
+from ..checks import finding
+from ..process import execute
+
+SPRING_INDEX = Path(__file__).with_name("SpringIndex.java")
 
 
 def java_static(root, files, options, output):

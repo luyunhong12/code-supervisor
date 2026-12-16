@@ -17,7 +17,7 @@ def test_all_runtime_modules_are_mutation_inputs():
     expected = {
         str(p.relative_to(root))
         for folder in ["src/code_supervisor", "scripts"]
-        for p in (root / folder).glob("*.py")
+        for p in (root / folder).rglob("*.py")
     }
     assert set(cfg["settings"]["mutator"]["files"]) == expected
     assert "mutator" in cfg["checks"] and "mutator" in cfg["required"]["deep"]
