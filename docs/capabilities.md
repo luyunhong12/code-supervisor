@@ -1,6 +1,6 @@
 # 能力与验证边界（0.4.0）
 
-执行 `supervisor capabilities` 可查看当前安装版本的检查清单，附加 `--json` 可供脚本使用。当前共登记 58 项检查，默认模式为 quick 的有 12 项、full 有 35 项、deep 有 10 项、stability 有 1 项。项目自定义命令另计。实际适用范围、启用状态和执行结果见每次检查的 `report.json`。
+执行 `supervisor capabilities` 可查看当前安装版本的检查清单，附加 `--json` 可供脚本使用。当前共登记 59 项检查，默认模式为 quick 的有 13 项、full 有 35 项、deep 有 10 项、stability 有 1 项。项目自定义命令另计。实际适用范围、启用状态和执行结果见每次检查的 `report.json`。
 
 `command_gate` 表示是否需要 `--run-commands`。required 需要，none 无需，conditional 在 `command_conditions` 所列条件下需要。条件包括指定编译数据库、自定义可执行程序或参数文档涉及 JavaScript。`language` 为空表示没有统一的单语言筛选，仍需核对具体工具的输入。settings 列出可识别的设置字段，各字段还需满足类型和组合约束。
 
@@ -8,6 +8,7 @@
 
 | 检查 ID | 使用实现 | 检测内容与边界 |
 |---|---|---|
+| npm-lock | 离线核对 npm v2/v3 锁文件 | 比对根依赖和精确版本，核对注册表条目摘要格式，不下载包 |
 | java-schema | SQLite 内存库与 Java 语法树 | [核对有序 DDL、DTO、响应样本](java.md#数据库与响应样本) |
 | load-test | 并发命令 | [短时验收](java.md#短时并发验收)，记录每次命令状态、耗时、P95 和吞吐量 |
 | java-static | JDK 语法树 | 语法、空分支和可选的 Javadoc 规则 |

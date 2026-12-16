@@ -116,3 +116,37 @@ def test_concurrent(tmp_path):
     )
     with pytest.raises(ValueError):
         exercise(tmp_path, "load-test", dict(settings, workers=9))
+
+
+def test_npm_lock(tmp_path):
+    """登记版本、摘要、配置漂移和空依赖表均有独立结果。
+
+    Args:
+        tmp_path: 临时 npm 工程。
+    """
+    from code_supervisor.npm_lock import verify
+
+    package = dict(dependencies={"foo": "1.0.0"})
+    (tmp_path / "package.json").write_text(json.dumps(package))
+    row = dict(
+        version="1.0.0",
+        resolved="https://example.invalid/foo",
+        integrity="sha256-" + "A" * 43 + "=",
+    )
+    lock = dict(lockfileVersion=3, packages={"": package, "node_modules/foo": row})
+    path = tmp_path / "package-lock.json"
+    path.write_text(json.dumps(lock))
+    args = (tmp_path, {}, dict(paths=["."]), tmp_path)
+    assert verify(*args)["status"] == "pass"
+    row.update(version="2.0.0", integrity="sha512-broken")
+    package["dependencies"]["foo"] = "3.0.0"
+    path.write_text(json.dumps(lock))
+    assert {f["rule"] for f in verify(*args)["findings"]} == {
+        "NPM-DECLARATION",
+        "NPM-VERSION",
+        "NPM-INTEGRITY",
+    }
+    lock["packages"].pop("node_modules/foo")
+    path.write_text(json.dumps(lock))
+    with pytest.raises(CheckError):
+        verify(*args)

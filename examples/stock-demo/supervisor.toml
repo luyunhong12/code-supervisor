@@ -1,0 +1,33 @@
+version = 1
+source = ["."]
+checks = ["java-static", "java-schema", "python-cleanup", "acceptance", "load-test"]
+
+[required]
+full = ["java-build", "java-static", "java-schema", "python-cleanup", "acceptance"]
+deep = ["java-build", "java-static", "java-schema", "python-cleanup", "acceptance", "load-test"]
+
+[[commands]]
+id = "java-build"
+profile = "full"
+argv = ["java", "Stock.java"]
+finding_codes = []
+
+[settings.java-schema]
+migrations = ["schema.sql"]
+dto = "Stock.java"
+table = "stock"
+response = "response.json"
+
+[settings.acceptance]
+inputs = ["scenario.py", "schema.sql", "response.json"]
+argv = ["{python}", "scenario.py", "{report}"]
+report = "result.json"
+required_checks = ["rollback", "unique_orders", "response"]
+recovery_ms = { duplicate = 1000 }
+
+[settings.load-test]
+inputs = ["scenario.py", "schema.sql", "response.json"]
+argv = ["{python}", "scenario.py"]
+workers = 2
+runs = 6
+p95_ms = 3000

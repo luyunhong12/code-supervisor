@@ -7,6 +7,7 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "npm-lock": ("npm_lock", "verify", "javascript", "quick", False),
     "java-schema": ("schema", "schema", "java", "full", True),
     "load-test": ("load_test", "load_test", None, "deep", True),
     "compose-links": ("compose_links", "compose", None, "quick", False),
@@ -90,6 +91,7 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "npm-lock": {"paths"},
     "java-schema": {"migrations", "dto", "columns", "response", "table", "release"},
     "load-test": {"inputs", "argv", "workers", "runs", "p95_ms"},
     "compose-links": {"compose", "nginx", "proxy"},

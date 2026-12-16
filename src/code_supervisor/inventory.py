@@ -305,6 +305,17 @@ def recommendations(report, states, configured):
             )
         )
     if "javascript" in selected:
+        if any(
+            path.split("/")[-1] == "package-lock.json"
+            for path in inventory.get("input_hashes", {})
+        ):
+            candidates.append(
+                (
+                    "npm-lock",
+                    "发现 npm 锁文件",
+                    "按模块核对依赖声明、锁定版本和摘要格式",
+                )
+            )
         candidates.append(("eslint", "已选前端源码", "确认 ESLint 配置和项目依赖"))
     if any(
         gap["directory"] in {"vendor", "external", "third_party"}

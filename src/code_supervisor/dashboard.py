@@ -14,6 +14,7 @@ LANGUAGE_RULES = {
     ],
     "javascript": [
         "eslint",
+        "npm-lock",
         "js-types",
         "js-coverage",
         "js-dependencies",

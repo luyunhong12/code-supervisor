@@ -61,6 +61,7 @@ jobs:
       - run: .venv/bin/supervisor check . --profile full --run-commands
       - run: .venv/bin/supervisor check examples/python-demo --profile deep --run-commands --strict-scope
       - run: .venv/bin/supervisor check examples/cpp-demo --profile deep --run-commands --strict-scope
+      - run: .venv/bin/supervisor check examples/stock-demo --profile deep --run-commands --strict-scope
       - run: .venv/bin/supervisor check examples/java-demo --profile deep --run-commands --strict-scope
       - run: .venv/bin/supervisor check examples/spring-demo --profile full --run-commands --strict-scope
       - run: npm ci --prefix examples/twin-demo --ignore-scripts --no-fund
