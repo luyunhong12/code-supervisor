@@ -193,3 +193,50 @@ def test_python_doctor_does_not_require_cpp(monkeypatch, capsys):
     monkeypatch.setattr("code_supervisor.reporting.tool", available)
     assert doctor("python") == 0
     assert "cmake" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "banner,expected",
+    [("gcov (Ubuntu 24.04) 13.2.1", 0), ("gcov (GCC) 12.3.0", 2), ("custom tool", 0)],
+)
+def test_gcov_probe(monkeypatch, capsys, banner, expected):
+    """核对版本冲突、匹配及无法辨识的输出。
+
+    Args:
+        monkeypatch: 模拟工具查询。
+        capsys: 捕获诊断。
+        banner: 覆盖率工具的输出。
+        expected: 预期退出码。
+    """
+
+    def probe(name, verify):
+        """返回模拟版本。
+
+        Args:
+            name: 工具名称。
+            verify: 是否运行探针。
+        """
+        assert verify
+        return dict(
+            tool=name,
+            available=True,
+            version=banner if name == "gcov" else "g++ (Ubuntu 24.04) 13.3.0",
+        )
+
+    monkeypatch.setattr("code_supervisor.reporting.executable_info", probe)
+
+    def installed(name):
+        """返回模拟的包版本。
+
+        Args:
+            name: Python 包名。
+        """
+        return "1"
+
+    monkeypatch.setattr("importlib.metadata.version", installed)
+    assert doctor("cpp", verify=True) == expected
+    row = next(
+        item for item in json.loads(capsys.readouterr().out) if item["tool"] == "gcov"
+    )
+    assert ("compatibility_warning" in row) == (banner == "custom tool")
+    assert ("reason" in row) == bool(expected)

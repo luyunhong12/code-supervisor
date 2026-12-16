@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 import importlib.metadata
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -260,7 +261,7 @@ def executable_info(name, verify):
                 [str(path), "--version"], capture_output=True, timeout=20
             )
             lines = (
-                (result.stdout or result.stderr)
+                (result.stdout.strip() or result.stderr)
                 .decode(errors="replace")
                 .strip()
                 .splitlines()
@@ -270,9 +271,43 @@ def executable_info(name, verify):
                 version=" ".join(lines[:3])[:250],
                 returncode=result.returncode,
             )
+            if result.returncode:
+                row["reason"] = f"版本查询退出码 {result.returncode}"
+            elif not lines:
+                row["reason"] = "版本查询没有有效输出"
         except (OSError, subprocess.TimeoutExpired) as exc:
             row.update(available=False, reason=str(exc))
     return row
+
+
+def verify_gcov(rows):
+    """核对 GNU 编译器和覆盖率工具的主版本，避免误读发行版编号。
+
+    Args:
+        rows: 已执行版本查询的工具记录。
+    """
+    pair = {
+        row["tool"]: row
+        for row in rows
+        if row["tool"] in {"g++", "gcov"} and row["available"]
+    }
+    if len(pair) != 2:
+        return
+    for name, row in pair.items():
+        match = re.match(
+            re.escape(name) + r" (?:\([^)]*\) )?(\d+)\.\d+", row.get("version", "")
+        )
+        if not match:
+            row["compatibility_warning"] = "无法解析 GNU 主版本，需人工核对 g++ 和 gcov"
+            continue
+        row["gnu_major"] = int(match[1])
+    compiler = pair["g++"].get("gnu_major")
+    coverage = pair["gcov"].get("gnu_major")
+    if compiler and coverage and compiler != coverage:
+        pair["gcov"].update(
+            available=False,
+            reason=f"gcov {coverage} 与 g++ {compiler} 主版本不一致，请选用同版本的覆盖率工具",
+        )
 
 
 def doctor(language="all", verify=False):
@@ -317,8 +352,8 @@ def doctor(language="all", verify=False):
     for name in dict.fromkeys(name for group in groups for name in executables[group]):
         try:
             rows.append(executable_info(name, verify))
-        except CheckError:
-            rows.append(dict(tool=name, available=False))
+        except CheckError as exc:
+            rows.append(dict(tool=name, available=False, reason=str(exc)))
     for name in dict.fromkeys(name for group in groups for name in packages[group]):
         try:
             rows.append(
@@ -327,7 +362,11 @@ def doctor(language="all", verify=False):
                 )
             )
         except importlib.metadata.PackageNotFoundError:
-            rows.append(dict(tool=name, available=False))
+            rows.append(
+                dict(tool=name, available=False, reason="当前 Python 环境未安装该包")
+            )
+    if verify and "cpp" in groups:
+        verify_gcov(rows)
     print(json.dumps(rows, ensure_ascii=False, indent=2))
     return 0 if all(row["available"] for row in rows) else 2
 
