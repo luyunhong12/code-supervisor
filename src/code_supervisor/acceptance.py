@@ -59,6 +59,73 @@ def recovery_times(data, limits, issues, minimums=None):
     return durations
 
 
+def plc_reconnects(data, links, issues):
+    """逐链路从首次异常计时，重试不能重置断线时钟。
+
+    Args:
+        data: 由验收命令写出的本轮报告。
+        links: 各链路的重连时限和最低成功次数。
+        issues: 追加超时和未恢复诊断。
+    """
+    observed = data.get("plc_links")
+    summary = {}
+    for name, spec in links.items():
+        rows = observed.get(name) if isinstance(observed, dict) else None
+        if not isinstance(rows, list) or not rows:
+            raise CheckError(f"缺少 PLC 链路 {name} 的观测")
+        previous = -1
+        start = None
+        elapsed = []
+        for row in rows:
+            if not isinstance(row, dict) or row.get("state") not in (
+                "ONLINE",
+                "TIMEOUT",
+                "DISCONNECTED",
+                "BACKOFF",
+            ):
+                raise CheckError(f"{name} 链路状态无效")
+            stamp = row.get("at_ms")
+            if (
+                type(stamp) not in {int, float}
+                or not math.isfinite(stamp)
+                or stamp < 0
+                or stamp <= previous
+            ):
+                raise CheckError(f"{name} 链路时间戳应严格递增")
+            if previous < 0 and row["state"] != "ONLINE":
+                raise CheckError(f"{name} 缺少初始在线记录")
+            previous = stamp
+            if row["state"] != "ONLINE":
+                if start is None:
+                    start = stamp
+            elif start is not None:
+                duration = stamp - start
+                elapsed.append(duration)
+                if duration > spec["max_reconnect_ms"]:
+                    issues.append(
+                        finding(
+                            "",
+                            1,
+                            "PLC-RECONNECT-TIMEOUT",
+                            f"{name} 第 {len(elapsed)} 次重连耗时 {duration} 毫秒，超过 {spec['max_reconnect_ms']} 毫秒",
+                        )
+                    )
+                start = None
+        if start is not None:
+            issues.append(
+                finding(
+                    "",
+                    1,
+                    "PLC-OFFLINE",
+                    f"{name} 自 {start} 毫秒起异常，观测结束仍未恢复",
+                )
+            )
+        elif len(elapsed) < spec["min_reconnects"]:
+            raise CheckError(f"{name} 实际重连次数不足")
+        summary[name] = dict(reconnect_ms=elapsed, online=start is None)
+    return summary
+
+
 def validate_ros(options):
     """检查项目指定的话题类型及节点状态序列。
 
@@ -319,6 +386,7 @@ def acceptance(root, files, options, output):
             )
     issues.extend(ros_issues(data, options))
     issues.extend(flow_issues(data, options))
+    links = plc_reconnects(data, options.get("plc_links", {}), issues)
     durations = recovery_times(
         data, options.get("recovery_ms", {}), issues, options.get("min_recoveries")
     )
@@ -328,6 +396,7 @@ def acceptance(root, files, options, output):
         status="fail" if issues else "pass",
         findings=issues,
         recovery_ms=durations,
+        plc_links=links,
         measurements=measurements,
         evidence=save(output, "acceptance", data),
         scope="项目定义的业务、性质或性能判据；不能自动推断物理模型是否真实",

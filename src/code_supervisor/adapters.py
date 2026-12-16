@@ -110,6 +110,7 @@ OPTIONS = {
         "ros_flows",
         "ros_states",
         "ros_managed_nodes",
+        "plc_links",
         "recovery_ms",
         "min_recoveries",
         "required_checks",
@@ -177,6 +178,7 @@ OPTIONS = {
         "ros_flows",
         "ros_states",
         "ros_managed_nodes",
+        "plc_links",
         "recovery_ms",
         "min_recoveries",
         "required_checks",
@@ -255,6 +257,21 @@ def validate_settings(settings):
                 or len(required) != len(set(required))
             ):
                 raise ValueError("required_checks 必须是不重复的非空判据名称列表")
+        if "plc_links" in options:
+            links = options["plc_links"]
+            if not isinstance(links, dict) or not links:
+                raise ValueError("plc_links 需要非空链路配置")
+            for link, spec in links.items():
+                if (
+                    not isinstance(link, str)
+                    or not link.strip()
+                    or not isinstance(spec, dict)
+                    or set(spec) != {"max_reconnect_ms", "min_reconnects"}
+                    or any(type(v) is not int or v < 1 for v in spec.values())
+                ):
+                    raise ValueError(
+                        "plc_links 每条链路需要正整数 max_reconnect_ms 和 min_reconnects"
+                    )
         if {"ros_topics", "ros_states", "ros_managed_nodes", "ros_flows"}.intersection(
             options
         ):

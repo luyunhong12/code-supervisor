@@ -431,3 +431,22 @@ min_recoveries = { pause = 3 }
 这些字段来自实际运行日志。栈帧按已选源码路径后缀匹配，若外部库有同名路径，请结合原始栈核实。缺少匹配位置或明细时仍保留检测器告警。锁环只提示可能发生循环等待。未执行的分支和线程交错需要单独验证。
 
 插桩测试的 CTest 用例异常终止可产生 `CTEST-ABNORMAL`，请在对应包的 XML 和日志中查看原因。对于直接执行的 POSIX 命令，若进程收到终止信号，结果会保留负返回码和 `signal` 名称。普通非零退出码沿用项目配置，不据此推断信号。
+
+## PLC 链路重连
+
+在已有的 `[settings.acceptance]` 或 `[settings.stability]` 下设置 `plc_links = { cpu1 = { max_reconnect_ms = 2000, min_reconnects = 1 } }`。每轮验收命令在原有 JSON 报告中加入同名链路记录，例如下面的片段。
+
+```json
+{
+  "plc_links": {
+    "cpu1": [
+      {"state": "ONLINE", "at_ms": 0},
+      {"state": "TIMEOUT", "at_ms": 100},
+      {"state": "BACKOFF", "at_ms": 150},
+      {"state": "ONLINE", "at_ms": 360}
+    ]
+  }
+}
+```
+
+每条链路从在线开始，使用同一时钟严格递增的毫秒值。首次 TIMEOUT、DISCONNECTED 或 BACKOFF 开始计时，直到下次 ONLINE，上例为 260 毫秒。重试不重置计时。结束时仍离线或超过上限会失败，观测无效或未产生足够的重连样本会报告检查不完整。每个独立连接会话分别记录，不能跨进程拼接时间。此检查只读取命令输出，不主动连接 PLC。
