@@ -302,15 +302,35 @@ def leak_records(text):
         if not match:
             continue
         stack = section.split("SUMMARY:", 1)[0]
-        allocations = re.findall(
-            r"(?:Direct|Indirect) leak of (\d+) byte\(s\) in (\d+) object", stack
+        allocations = [
+            dict(kind=kind.lower(), bytes=int(size), objects=int(count))
+            for kind, size, count in re.findall(
+                r"(Direct|Indirect) leak of (\d+) byte\(s\) in (\d+) object", stack
+            )
+        ]
+        summary = re.search(
+            r"SUMMARY: (?:Address|Leak)Sanitizer: (\d+) byte\(s\) leaked in (\d+) allocation",
+            section,
+        )
+        totals = (
+            dict(bytes=int(summary[1]), objects=int(summary[2])) if summary else None
+        )
+        detailed = (
+            {
+                key: sum(item[key] for item in allocations)
+                for key in ("bytes", "objects")
+            }
+            if allocations
+            else None
         )
         frames = re.findall(r"^\s*#1\s+([^\n]+)", stack, re.MULTILINE)
         records.append(
             dict(
                 pid=int(match[1]),
-                bytes=sum(int(size) for size, _ in allocations),
-                objects=sum(int(count) for _, count in allocations),
+                **(totals or detailed or dict(bytes=None, objects=None)),
+                allocations=allocations,
+                summary=totals,
+                details_match_summary=(detailed == totals if totals else None),
                 frames=frames,
             )
         )

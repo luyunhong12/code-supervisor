@@ -290,3 +290,23 @@ def test_branch_plan():
         native.coverage_details(rows)["uncovered_branches"]
     )
     assert native.branch_plan([]) == []
+
+
+def test_leak_breakdown():
+    """分别跟踪直接和间接分配，截断时不能把缺失的数量当成零。"""
+    header = "==17==ERROR: LeakSanitizer: detected memory leaks\n"
+    body = "Direct leak of 10 byte(s) in 1 object(s)\nIndirect leak of 20 byte(s) in 2 object(s)\n"
+    summary = "SUMMARY: AddressSanitizer: 30 byte(s) leaked in 3 allocation(s).\n"
+    record, partial, unknown = native.leak_records(
+        header + body + summary + header + summary + header
+    )
+    assert record["allocations"] == [
+        dict(kind="direct", bytes=10, objects=1),
+        dict(kind="indirect", bytes=20, objects=2),
+    ]
+    assert record["details_match_summary"] is True
+    assert partial["bytes"] == 30 and partial["objects"] == 3
+    assert partial["details_match_summary"] is False
+    assert unknown["bytes"] is None and unknown["objects"] is None
+    mismatch = native.leak_records(header + body + summary.replace("30", "40"))[0]
+    assert mismatch["details_match_summary"] is False and mismatch["bytes"] == 40
