@@ -70,19 +70,17 @@ def inspect_frames(dto, fields, data, nonce):
     return issues
 
 
-def messages(root, files, options, output):
-    """提取 DTO 字段并在隔离副本中运行消息场景。
+def dto_fields(work, dto, output, options):
+    """通过 JDK 解析字段，拒绝空清单和重复字段。
 
     Args:
-        root: 被检查的工程根目录。
-        files: 扫描到的各语言文件。
-        options: DTO、场景命令、构建输入和超时。
-        output: 本次独立证据目录。
+        work: 可读取 DTO 的工程目录。
+        dto: 相对 Java 源文件名。
+        output: 独立的证据目录。
+        options: 语法版本和超时配置。
     """
-    dto = options["dto"]
-    if files.get(dto) != "java" or "\n" in str(root / dto) or "\r" in str(root / dto):
-        raise CheckError("DTO 必须是扫描范围内的 Java 文件")
-    work = workspace(root, files, options, output)
+    if "\n" in str(work / dto) or "\r" in str(work / dto):
+        raise CheckError("DTO 路径不能换行")
     manifest = output / "sources.txt"
     manifest.write_text(str(work / dto), encoding="utf-8")
     index = output / "fields.tsv"
@@ -107,6 +105,24 @@ def messages(root, files, options, output):
     fields = dict(pairs)
     if not fields or len(fields) != len(pairs):
         raise CheckError("DTO 字段为空或重复")
+    return fields
+
+
+def messages(root, files, options, output):
+    """提取 DTO 字段并在隔离副本中运行消息场景。
+
+    Args:
+        root: 被检查的工程根目录。
+        files: 扫描到的各语言文件。
+        options: DTO、场景命令、构建输入和超时。
+        output: 本次独立证据目录。
+    """
+    dto = options["dto"]
+    if files.get(dto) != "java" or "\n" in str(root / dto) or "\r" in str(root / dto):
+        raise CheckError("DTO 必须是扫描范围内的 Java 文件")
+    work = workspace(root, files, options, output)
+    fields = dto_fields(work, dto, output, options)
+    timeout = options.get("timeout", 120)
     nonce = uuid.uuid4().hex
     report = output / "frames.json"
     command = argv(options, "argv", {"{run_id}": nonce, "{report}": str(report)})

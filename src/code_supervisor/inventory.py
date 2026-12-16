@@ -261,6 +261,16 @@ def recommendations(report, states, configured):
                     ),
                 ]
             )
+        if any(
+            path.lower().endswith(".sql") for path in inventory.get("input_hashes", {})
+        ):
+            candidates.append(
+                (
+                    "java-schema",
+                    "发现 Java 和 SQL 文件",
+                    "确认迁移顺序、SQLite 兼容性与 DTO 字段映射",
+                )
+            )
         if "spring" in hints:
             candidates.append(
                 ("java-spring", "发现 Spring 注解线索", "配置服务、网关与 Mapper 契约")

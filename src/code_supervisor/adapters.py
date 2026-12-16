@@ -7,6 +7,8 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "java-schema": ("schema", "schema", "java", "full", True),
+    "load-test": ("load_test", "load_test", None, "deep", True),
     "compose-links": ("compose_links", "compose", None, "quick", False),
     "twin-assets": ("twin_assets", "assets", None, "quick", False),
     "java-messages": ("telemetry", "messages", "java", "full", True),
@@ -88,6 +90,8 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "java-schema": {"migrations", "dto", "columns", "response", "table", "release"},
+    "load-test": {"inputs", "argv", "workers", "runs", "p95_ms"},
     "compose-links": {"compose", "nginx", "proxy"},
     "twin-assets": {"paths"},
     "java-messages": {"inputs", "argv", "dto", "release"},
@@ -255,6 +259,43 @@ def validate_settings(settings):
             or not options.get("argv")
         ):
             raise ValueError("java-messages 需要 dto、inputs 和 argv")
+        if name == "java-schema":
+            columns = options.get("columns", {})
+            if (
+                not isinstance(options.get("migrations"), list)
+                or not options["migrations"]
+                or any(
+                    not isinstance(v, str) or not v.strip()
+                    for v in [
+                        *options["migrations"],
+                        options.get("dto"),
+                        options.get("table"),
+                        options.get("response", "sample"),
+                    ]
+                )
+                or not isinstance(columns, dict)
+                or any(
+                    not isinstance(v, str) or not v.strip() for v in columns.values()
+                )
+            ):
+                raise ValueError(
+                    "java-schema 需要有序 migrations、dto、table 和有效列映射"
+                )
+        if name == "load-test":
+            if (
+                not options.get("inputs")
+                or not options.get("argv")
+                or any(
+                    type(options.get(k)) is not int
+                    for k in ("workers", "runs", "p95_ms")
+                )
+                or not 1 <= options["workers"] <= 8
+                or not options["workers"] <= options["runs"] <= 100
+                or options["p95_ms"] <= 0
+            ):
+                raise ValueError(
+                    "load-test 需要 inputs、argv、1 至 8 个并发副本、最多 100 个样本和正整数 p95_ms"
+                )
         if name == "compose-links" and any(
             not isinstance(options.get(key), str) or not options[key].strip()
             for key in ("compose", "nginx", "proxy")

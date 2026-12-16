@@ -134,3 +134,35 @@ compose-links 读取单个 Compose 文件和一份 Nginx 代理配置。设置�
 检查器核对 depends_on 服务、循环依赖、service_healthy 所需的显式健康测试，以及 proxy_pass 指向的服务、共享网络和容器 TCP 端口。示例中 18080:8080 的 18080 是主机端口，容器间调用应使用 gateway:8080。此规则要求 ports 或 expose 明确列出目标端口，属于可选项目规范。镜像自带的健康检查和未列出的监听端口需要人工核对。
 
 仅支持静态直接代理，不展开 include、upstream、环境变量或多个 Compose 文件。检查不会拉取镜像、启动容器、解析真实 DNS 或探测服务可用性。
+
+## 数据库与响应样本
+
+在项目配置的 checks 和对应模式的 required 中加入 `java-schema`，再按项目路径补充以下设置。仅对可信项目授权 `--run-commands`。
+
+```toml
+[settings.java-schema]
+migrations = ["db/001.sql", "db/002.sql"]
+table = "device"
+dto = "src/main/java/demo/DeviceDTO.java"
+columns = { deviceId = "id" }
+response = "fixtures/device.json"
+release = 17
+```
+
+按列表顺序在空 SQLite 内存库重放兼容的 CREATE TABLE、CREATE INDEX 和 ALTER TABLE。单文件最多一百万字符，拒绝 DML 和查询。按 DTO 字段名或显式映射核对列名和常用标量类型族，允许表中有其他列。可选的扁平 JSON 样本要求字段集合及值类型与 DTO 一致。请另外验证生产数据库方言、空值、精度、ORM 映射和在线响应。
+
+## 短时并发验收
+
+适用于任何语言。将 `load-test` 加入 checks 和 required.deep，在可信项目执行 deep 并加 `--run-commands`。替换为真实的本地验收程序，程序应验证业务结果，成功返回 0，断言失败返回 1，其他退出码视为执行异常。
+
+```toml
+[settings.load-test]
+inputs = ["tests", "src"]
+argv = ["{python}", "tests/scenario.py", "{worker}", "{sample}"]
+workers = 2
+runs = 10
+timeout = 30
+p95_ms = 2000
+```
+
+1 至 8 个独立副本，总样本数介于副本数和 100 之间。每个副本串行复用，工作编号与样本编号从 0 开始。timeout 是单个命令的秒数。load-test/samples.json 记录命令耗时和整体吞吐量，包含进程启动开销。外部资源不会隔离，请使用专用测试数据。小样本的 P95 可能等于最大值，不能据此推算长期容量。
