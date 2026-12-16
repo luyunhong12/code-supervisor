@@ -7,6 +7,13 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "java-vulnerabilities": (
+        "java_advisories",
+        "vulnerabilities",
+        "java",
+        "deep",
+        True,
+    ),
     "java-coverage": ("java_testing", "coverage", "java", "full", True),
     "java-mutation": ("java_testing", "mutation", "java", "deep", True),
     "java-quality": ("java_quality", "quality", "java", "full", True),
@@ -76,6 +83,7 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "java-vulnerabilities": {"inputs", "public_groups"},
     "java-coverage": {"inputs", "minimum"},
     "java-mutation": {"inputs", "minimum"},
     "java-quality": {"inputs"},
@@ -220,6 +228,8 @@ def validate_settings(settings):
     for name, options in settings.items():
         if not isinstance(options, dict) or set(options) - (COMMON | OPTIONS[name]):
             raise ValueError(f"{name} 含未知设置项")
+        if name == "java-vulnerabilities" and not options.get("public_groups"):
+            raise ValueError("须配置 public_groups 指定可公开查询的 Maven 分组")
         if "javadoc" in options and type(options["javadoc"]) is not bool:
             raise ValueError("java-static.javadoc 必须是布尔值")
         if "release" in options and (
@@ -527,6 +537,7 @@ def validate_settings(settings):
             "configure_args",
             "argv",
             "module_roots",
+            "public_groups",
         ):
             if key in options and (
                 not isinstance(options[key], list)

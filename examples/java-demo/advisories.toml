@@ -1,0 +1,10 @@
+version = 1
+source = ["core/src"]
+checks = ["java-vulnerabilities"]
+
+[settings.java-vulnerabilities]
+inputs = ["pom.xml", "core"]
+public_groups = ["junit", "org.hamcrest"]
+
+[required]
+deep = ["java-vulnerabilities"]

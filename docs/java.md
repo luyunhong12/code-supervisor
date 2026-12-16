@@ -62,3 +62,13 @@ Maven 非零退出、超时、缺失工具或未授权的必需命令均不能�
 - full 的 java-coverage 执行 Maven Enforcer 依赖收敛检查、Surefire 单元测试和 JaCoCo。每个生产模块必须实际执行测试。跳过、空套件、漏报源文件、逐行明细与总数不符都不能通过。默认路径为 target/surefire-reports 和 target/site/jacoco/jacoco.xml。只统计行覆盖率，不包含 Failsafe 集成测试。没有字节码的接口可能不出现在报告中，缺失的源码会阻止通过。
 - deep 额外运行 java-mutation，通过 PIT 的 XML 与运行汇总交叉验证杀死率。仅 KILLED 计为被杀死，未覆盖变异留在分母内，超时和运行异常判为执行错误。测试依赖 JUnit 4，使用 JUnit 5 的项目需要提供相应 PIT 插件。范围为 PIT 实际产生的变异，不能证明每行都可变异。
 - 运行完整 Java 示例可执行 `.venv/bin/supervisor check examples/java-demo --profile deep --run-commands --strict-scope`。
+
+## 公开 Maven 依赖公告查询
+
+独立的 [advisories.toml](../examples/java-demo/advisories.toml) 可按需启用 java-vulnerabilities，在 deep 下通过 Maven dependency:tree 解析标准生产模块中的直接、传递和测试依赖。执行前需确认 public_groups 逐一列出了可对外公开的 groupId。检查器会向 api.osv.dev 发送对应 groupId、artifactId 和版本号，不上传源码。Maven 自身仍按项目配置访问仓库。任何分组未经授权时，检查器会在发起 OSV 查询前中止整批检查。
+
+```bash
+.venv/bin/supervisor check examples/java-demo --config examples/java-demo/advisories.toml --profile deep --run-commands
+```
+
+结果只反映查询时 OSV 对具体包版本返回的公告。命中公告会阻止通过，不能据此判断运行时是否受影响。网络异常、服务返回缺失或分页未读完均为执行错误。没有依赖或含内部依赖的项目不应把此检查当作完整的安全验收。
