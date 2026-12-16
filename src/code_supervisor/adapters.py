@@ -7,6 +7,7 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "twin-assets": ("twin_assets", "assets", None, "quick", False),
     "java-messages": ("telemetry", "messages", "java", "full", True),
     "java-http": ("http_contracts", "http", "java", "full", True),
     "java-spring": ("spring", "spring", "java", "quick", False),
@@ -86,6 +87,7 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "twin-assets": {"paths"},
     "java-messages": {"inputs", "argv", "dto", "release"},
     "java-http": {"release", "contract", "frontend"},
     "java-spring": {"release", "contract"},

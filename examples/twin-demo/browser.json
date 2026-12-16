@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "render",
+      "description": "三次装卸模型，在回环视频中解码画面并释放资源",
+      "input": {"cycles": 3},
+      "assertions": [
+        {"path": "/frames", "operator": "eq", "expected": 36},
+        {"path": "/texturedCycles", "operator": "eq", "expected": 3},
+        {"path": "/width", "operator": "eq", "expected": 160},
+        {"path": "/slowest", "operator": "max", "expected": 3000},
+        {"path": "/maxGeometries", "operator": "eq", "expected": 0},
+        {"path": "/maxTextures", "operator": "eq", "expected": 0},
+        {"path": "/closed", "operator": "eq", "expected": true},
+        {"path": "/stopped", "operator": "eq", "expected": true}
+      ]
+    }
+  ]
+}

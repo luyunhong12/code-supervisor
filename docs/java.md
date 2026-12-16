@@ -100,3 +100,17 @@ npm ci --prefix examples/twin-demo --ignore-scripts
 适配自己的工程时，在 dto 指定一个无继承的 Java 类，inputs 包含所选源码、运行程序和必要依赖。检查器会在独立副本中运行 argv，替换独立参数 {run_id} 和 {report}。可信运行程序须写入包含 run_id、emitted、received 的本轮 JSON 文件。两端均为非空有序消息数组。报告含原始遥测，请使用脱敏场景。
 
 当前按扁平、非空、字段集严格相同的 JSON 对象检查。支持 String、boolean、int、long、float、double 和对应包装类型。长整数按 JavaScript 安全整数范围核对。静态及 transient 字段不参与检查，不支持嵌套对象、继承及自定义序列化。本检查不证明实际 Jackson 序列化行为或现场链路可靠性。
+
+## 数字孪生模型和浏览器回归
+
+示例的 twin-assets 用 paths 明确列出要核对的 glTF 2 或 GLB 文件。它检查 LFS 指针、GLB 头和块长度、相对路径或 base64 资源、缓冲区视图和图片引用。不会访问远程资源，也不验证全部 glTF 规范或还原模型外观。把模型与引用资源加入 policy 可记录其指纹。
+
+安装示例的锁定依赖后，使用 Chrome 和 Node.js 24 运行浏览器场景。默认 Chrome 路径为 /usr/bin/google-chrome，可以通过 CHROME_BIN 指定其他安装位置。
+
+```bash
+.venv/bin/supervisor check examples/twin-demo --profile deep --run-commands --strict-scope
+```
+
+[浏览器运行程序](../examples/twin-demo/src/browser.mjs) 通过 Puppeteer 在受控页面中加载本地 Three.js 和小型 glTF 测试模型，重复创建、渲染并释放几何体与纹理。画布视频通过本机 WebRTC 对等连接发送，并核对解码宽度、轨道结束及连接关闭状态。business-contracts 按 [场景断言](../examples/twin-demo/browser.json) 独立判定结果。慢帧时间包含浏览器调度等待，示例阈值只用于发现长时间卡顿。计数器归零无法证明 GPU 或进程没有内存泄漏。
+
+场景允许 Chrome 软件渲染，仅用于随附的可信本地示例。尚未加载实际 LoaderThreeDModel 组件、视频服务器或摄像头。接入业务项目时要替换运行程序和断言，并保留本轮运行标识。

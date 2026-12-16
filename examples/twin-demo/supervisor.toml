@@ -1,11 +1,21 @@
 version = 1
 source = ["src"]
-policy = ["package.json", "package-lock.json"]
-checks = ["java-static", "java-messages"]
+policy = ["package.json", "package-lock.json", "assets/fixture.gltf"]
+checks = ["java-static", "java-messages", "twin-assets", "business-contracts"]
 [required]
-full = ["java-static", "java-messages"]
-deep = ["java-static", "java-messages"]
+full = ["java-static", "java-messages", "twin-assets"]
+deep = ["java-static", "java-messages", "twin-assets", "business-contracts"]
 [settings.java-messages]
 dto = "src/TelemetryDTO.java"
 inputs = ["src", "package.json"]
 argv = ["node", "src/transport.mjs", "{run_id}", "{report}"]
+
+[settings.twin-assets]
+paths = ["assets/fixture.gltf"]
+
+[settings.business-contracts]
+profile = "deep"
+inputs = ["src", "assets", "package.json"]
+contract = "browser.json"
+argv = ["node", "src/browser.mjs", "{request}", "{report}"]
+timeout = 60
