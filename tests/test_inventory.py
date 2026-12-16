@@ -555,3 +555,44 @@ def test_recovery_evidence(name):
         )
         gaps = completeness(cfg, report)["runtime_gaps"]
         assert ("故障恢复时限" in gaps) == (status in {"error", "not-run"})
+
+
+def test_module_dashboard(tmp_path):
+    """最近模块归属、空目录、HTML 转义和历史差异。
+
+    Args:
+        tmp_path: 使用独立项目名称。
+    """
+    from code_supervisor.dashboard import module_plan, overview
+    from code_supervisor.reporting import module_changes
+
+    report = dict(
+        root=str(tmp_path),
+        profile="full",
+        exit_code=2,
+        results=[],
+        files={"api/src/F.java": "java", "ui/<bad>/main.ts": "javascript"},
+        inventory=dict(
+            build_files=[
+                "api/pom.xml",
+                "ui/<bad>/package.json",
+                "empty/CMakeLists.txt",
+            ],
+            package_manifests=[],
+            feature_hints=["sql"],
+        ),
+        completeness=dict(states={"java-static": "pass"}),
+    )
+    report["module_plan"] = module_plan(report)
+    api, empty, ui = report["module_plan"]
+    assert api["sources"] == {"java": 1}
+    assert "java-schema" in api["project_checks"]
+    assert not empty["sources"]
+    assert ui["directory"] == "ui/<bad>"
+    page = overview(report)
+    assert "<bad>" not in page and "&lt;bad&gt;" in page
+    new = dict(report, module_plan=[empty, dict(ui, sources={})])
+    assert module_changes(report, new) == dict(
+        removed=["api"], changed=["ui/<bad>"], added=[]
+    )
+    assert module_changes(report, dict(new, root="other")) is None

@@ -160,12 +160,17 @@ def project_inventory(root, cfg, files, output):
                 "docker-compose.yaml",
             }:
                 hints.add("compose")
+            if path.suffix.lower() == ".sql":
+                hints.add("sql")
             if path.name == "package.xml":
                 packages.append(name)
             if path.name in BUILD or path.name in {"pyproject.toml", "package.json"}:
                 builds.append(name)
-            with path.open("rb") as stream:
-                hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+            if files.get(name) == "java":
+                hashes[name] = hashlib.sha256(source).hexdigest()
+            else:
+                with path.open("rb") as stream:
+                    hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return dict(
         languages=sorted(languages),
         feature_hints=sorted(hints),
@@ -433,6 +438,19 @@ def summary_lines(report):
         f"工程语言 {' / '.join(inventory['languages'])}，包清单 {len(inventory['package_manifests'])}，输入指纹 {len(inventory['input_hashes'])}",
         f"已配置 {info['configured']}，完成 {info['completed']}，人工核对 {len(info['manual_review'])}，源码范围外 {len(inventory['outside_source'])}",
     ]
+    if "module_plan" in report:
+        lines.append(
+            f"识别 {len(report['module_plan'])} 个源码或构建目录，按最近清单归组"
+        )
+        for module in report["module_plan"]:
+            lines.append(
+                "  模块 "
+                + module["directory"]
+                + " · "
+                + (", ".join(module["manifests"]) or "无构建清单")
+                + " · "
+                + (str(module["sources"]) if module["sources"] else "无选中源码")
+            )
     if "java" in inventory["languages"]:
         builds = [
             r

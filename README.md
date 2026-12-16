@@ -15,6 +15,12 @@ Java 进阶检查可按需接入 JUnit、JaCoCo、PIT 和 OSV 公告查询。[Sp
 
 自动草稿会读取根 POM 的常见编译版本属性，无法确定时按 Java 8 生成。多模块版本、继承的 POM 和激活的 profile 需要人工确认。Spring 注解、DTO、Compose 等线索会触发配置建议。建议不会自动启动服务、执行 Maven 插件或发送依赖清单。
 
+### 怎样读报告
+
+打开报告目录下的 `report.html` 查看模块和待办。工具按最近的构建清单归组，列出没有选中源码的目录。规则状态来自整个项目，需要结合各模块的构建日志确认实际覆盖范围。自动 Java 配置在 full 和 deep 要求构建命令，缺少构建或未授权会返回 2。已有手写配置应自行审阅 required。
+
+运行 `.venv/bin/supervisor compare 旧报告/report.json 新报告/report.json`。同项目的新格式报告会列出 module_changes，包含模块新增、移除和清单、语言数量或规则状态变化。更多示例见[数据库、DTO 样本和短时并发验收](docs/java.md#数据库与响应样本)。
+
 ## 为什么我用 Markdown
 
 我做这个项目，是因为我自己不习惯通过 Skill 管理代码审查规则。我更习惯打开一份 Markdown：看到某条规则不适合自己的工程，就能直接改；想请另一个 AI 帮忙，也只需要让它读同一份文件。

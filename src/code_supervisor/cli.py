@@ -12,6 +12,7 @@ import subprocess
 import sys
 import uuid
 
+from .dashboard import module_plan, overview
 from .detect import java_template
 from . import __version__, RULE_SET_VERSION
 from .onboarding import (
@@ -323,7 +324,7 @@ def write_report(output, report):
         "人工审查：参数单位、契约真实性、架构职责、物理判据仍须人工/AI结合证据审查。",
         "高级检查以各项实际状态与证据为准；未执行的模式不计为通过。",
     ]
-    page = '<!doctype html><html lang="zh"><meta charset="utf-8"><title>工程检查报告</title><style>body{max-width:72rem;margin:3rem auto;padding:1rem;color:#183449}pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}</style><h1>工程检查报告</h1><pre>'
+    page = overview(report)
     (output / "report.html").write_text(
         page + html.escape("\n".join(lines)) + "</pre></html>", encoding="utf-8"
     )
@@ -405,7 +406,8 @@ def check(args):
             )
     if not generated:
         output.mkdir(parents=True, exist_ok=False)
-    before = fingerprints(root, files)
+    inventory = project_inventory(root, cfg, files, output)
+    before = {name: inventory["input_hashes"][name] for name in files}
     report = dict(
         version=__version__,
         rule_set_version=RULE_SET_VERSION,
@@ -415,7 +417,7 @@ def check(args):
         git=git_metadata(root),
         files=files,
         hashes=before,
-        inventory=project_inventory(root, cfg, files, output),
+        inventory=inventory,
         config=str(config),
         auto_generated=generated,
         config_sha256=hashlib.sha256(config.read_bytes()).hexdigest(),
@@ -464,7 +466,7 @@ def check(args):
                     reason="本模式要求该检查完成，但当前扫描范围不适用",
                 )
     try:
-        changed = discover(root, cfg) != files or fingerprints(root, files) != before
+        changed = discover(root, cfg) != files
         changed |= (
             hashlib.sha256(config.read_bytes()).hexdigest() != report["config_sha256"]
         )
@@ -506,6 +508,7 @@ def check(args):
         results=results, exit_code=outcome(results), source_unchanged=not changed
     )
     report["completeness"] = completeness(cfg, report)
+    report["module_plan"] = module_plan(report)
     print("\n".join(summary_lines(report)))
     write_report(output, report)
     for result in results:

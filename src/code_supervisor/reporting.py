@@ -82,6 +82,28 @@ def configuration_scope(results):
     return sorted(names)
 
 
+def module_changes(before, after):
+    """比较同工程两次模块计划，不从范围变化推断问题已修复。
+
+    Args:
+        before: 旧报告。
+        after: 新报告。
+    """
+    if (
+        not before.get("root")
+        or before["root"] != after.get("root")
+        or not all("module_plan" in row for row in (before, after))
+    ):
+        return None
+    old = {row["directory"]: row for row in before["module_plan"]}
+    new = {row["directory"]: row for row in after["module_plan"]}
+    return dict(
+        added=sorted(new.keys() - old.keys()),
+        removed=sorted(old.keys() - new.keys()),
+        changed=sorted(key for key in old.keys() & new.keys() if old[key] != new[key]),
+    )
+
+
 def compare_reports(before, after):
     """比较同项目有效报告的诊断次数，未知身份或无效快照只保留待验证项。
 
@@ -138,6 +160,7 @@ def compare_reports(before, after):
         )
         (resolved if verified else unverified).extend(missing)
     return dict(
+        module_changes=module_changes(before, after),
         added=added,
         resolved=resolved,
         unverified=unverified,
