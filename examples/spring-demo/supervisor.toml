@@ -1,13 +1,17 @@
 version = 1
-source = ["api", "device"]
-checks = ["java-static", "java-spring"]
+source = ["api", "device", "ui"]
+checks = ["java-static", "java-spring", "java-http"]
 policy = ["device/DeviceMapper.xml", "device/application.yml", "gateway.yml"]
 
 [settings.java-spring]
 release = 8
 contract = "services.json"
 
+[settings.java-http]
+frontend = "ui"
+contract = "services.json"
+
 [required]
 quick = ["java-static", "java-spring"]
-full = ["java-static", "java-spring"]
-deep = ["java-static", "java-spring"]
+full = ["java-static", "java-spring", "java-http"]
+deep = ["java-static", "java-spring", "java-http"]

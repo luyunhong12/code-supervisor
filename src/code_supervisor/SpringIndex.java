@@ -92,7 +92,10 @@ class SpringIndex {
                     var param = annotation(parameter.getModifiers(), "PathVariable", "RequestParam");
                     if (param == null) continue;
                     String key = value(param, parameter.getName().toString(), "name","value");
-                    params.add(simple(param.getAnnotationType()) + ":" + key + ":" + parameter.getType());
+                    String binding = simple(param.getAnnotationType());
+                    if (binding.equals("RequestParam") && (value(param, "true", "required").equals("false")
+                            || value(param, null, "defaultValue") != null)) binding = "OptionalParam";
+                    params.add(binding + ":" + key + ":" + parameter.getType());
                 }
                 boolean guarded = annotation(mods, "RequiresPermissions", "InnerAuth") != null
                         || annotation(modifiers, "RequiresPermissions", "InnerAuth") != null;

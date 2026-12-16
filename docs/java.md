@@ -75,9 +75,15 @@ Maven 非零退出、超时、缺失工具或未授权的必需命令均不能�
 
 ## Spring Cloud 与若依静态声明
 
-运行 `.venv/bin/supervisor check examples/spring-demo --strict-scope` 可验证 [跨文件示例](../examples/spring-demo)。示例是供 JDK 解析的声明片段，无需启动 Spring 或连接 Nacos。按 services.json 登记服务目录、应用 YAML、网关 YAML 和 Mapper XML，并将这些配置文件加入 policy。java-spring 使用 JDK 解析 Java 注解和接口，不加载项目代码。
+运行 `.venv/bin/supervisor check examples/spring-demo --profile full --run-commands --strict-scope` 可验证 [跨文件示例](../examples/spring-demo)。示例是供 JDK 解析的声明片段，无需启动 Spring 或连接 Nacos。按 services.json 登记服务目录、应用 YAML、网关 YAML 和 Mapper XML，并将这些配置文件加入 policy。java-spring 使用 JDK 解析 Java 注解和接口，不加载项目代码。
 
 - 读取嵌套 YAML 中的 spring.application.name，核对显式 Nacos 注册名、Gateway 的 lb:// 目标以及服务目录归属。别名需要人工核实。示例只支持单文档配置和已登记服务的负载均衡路由。
 - Controller 与 Feign 按服务、HTTP 方法和完整字面量路径匹配，比较显式 PathVariable 和 RequestParam 名称及源码类型。仅处理顶层声明、单路径和明确 HTTP 方法。动态常量、多个路径或语法错误可能导致执行错误。未核对继承、请求体、返回类型、可选参数语义和运行时路由。
 - require_permissions 默认为 false。启用后检查端点方法或类上是否出现 RequiresPermissions 或 InnerAuth。非公开或静态事务方法会提示代理风险。检查不证明权限和事务实际生效。
 - 以 Mapper 结尾或带 Mapper 注解的接口中，未直接标注增删改查或 Provider 的抽象方法需要唯一的 namespace 和语句 id。框架注入方法和多数据库同名语句需人工核实。
+
+## Vue、Axios 与 Gateway
+
+[示例](../examples/spring-demo) 的 java-http 读取 frontend 目录中已扫描的脚本。需要允许执行命令，并能从该目录解析 typescript 和处理 Vue 文件所需的 @vue/compiler-sfc。示例使用仓库根目录的开发依赖。现有 Vue 2 工程可将解析依赖放在独立的父级工具目录，检查脚本不运行 Vue 业务代码。如需单独使用 java-http，它会先执行 java-spring 的服务声明检查。
+
+支持 axios 或 request 的对象调用和 get、post、put、delete、patch 方法。仅处理静态网关相对路径，拼接的变量和模板插值按单个路径段处理。按 lb://、单个 `Path=/前缀/**` 及可选 StripPrefix 路由匹配，检查 HTTP 方法、路径和显式必填 RequestParam 名称。无法解析的动态请求对象、复杂路由、无已识别调用等情况不会通过。未识别的包装函数、别名、运行时拦截器、请求体及响应字段均不在此规则范围内。

@@ -7,6 +7,7 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "java-http": ("http_contracts", "http", "java", "full", True),
     "java-spring": ("spring", "spring", "java", "quick", False),
     "java-vulnerabilities": (
         "java_advisories",
@@ -84,6 +85,7 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "java-http": {"release", "contract", "frontend"},
     "java-spring": {"release", "contract"},
     "java-vulnerabilities": {"inputs", "public_groups"},
     "java-coverage": {"inputs", "minimum"},
@@ -230,10 +232,14 @@ def validate_settings(settings):
     for name, options in settings.items():
         if not isinstance(options, dict) or set(options) - (COMMON | OPTIONS[name]):
             raise ValueError(f"{name} 含未知设置项")
-        if name == "java-spring" and (
+        if "frontend" in options and (
+            not isinstance(options["frontend"], str) or not options["frontend"].strip()
+        ):
+            raise ValueError("frontend 需要工程内目录")
+        if name in {"java-spring", "java-http"} and (
             not isinstance(options.get("contract"), str) or not options["contract"]
         ):
-            raise ValueError("java-spring 需要 contract 服务清单")
+            raise ValueError(f"{name} 需要 contract 服务清单")
         if name == "java-vulnerabilities" and not options.get("public_groups"):
             raise ValueError("须配置 public_groups 指定可公开查询的 Maven 分组")
         if "javadoc" in options and type(options["javadoc"]) is not bool:
