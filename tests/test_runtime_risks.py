@@ -993,3 +993,44 @@ def test_monitor_report_guard(tmp_path):
         )["status"]
         == "error"
     )
+
+
+@pytest.mark.parametrize(
+    "received,expected",
+    [
+        (["b", "a", "a", "x", "x"], (1, 1, 2, True, 1)),
+        (["a", "c"], (1, 0, 0, False, 2)),
+        (["a", "b", "c", "b"], (0, 1, 0, False, 4)),
+        ([], (3, 0, 0, False, 1)),
+    ],
+)
+def test_delivery_counts(received, expected):
+    """区分漏收、重复、未知和乱序，避免位置偏移导致多算。
+
+    Args:
+        received: 下游记录。
+        expected: 各项诊断和首个差异位置。
+    """
+    from code_supervisor.acceptance import flow_issues
+
+    options = dict(
+        ros_flows={"x": dict(nodes=["tx", "rx"], min_messages=3, min_processes=2)}
+    )
+    rows = [
+        dict(node="tx", pid=1, messages=["a", "b", "c"]),
+        dict(node="rx", pid=2, messages=received),
+    ]
+    (issue,) = flow_issues(dict(ros_flows={"x": rows}), options)
+    assert (
+        tuple(
+            issue["delivery"][key]
+            for key in (
+                "missing",
+                "duplicates",
+                "unexpected",
+                "reordered",
+                "first_mismatch",
+            )
+        )
+        == expected
+    )

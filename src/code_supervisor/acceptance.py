@@ -1,5 +1,6 @@
 """业务、性质测试与性能验收的结构化报告协议。"""
 
+from collections import Counter
 import math
 
 from .checks import finding
@@ -150,6 +151,7 @@ def flow_issues(data, options):
         baseline = hops[0]["messages"]
         if len(baseline) < spec["min_messages"] or len(set(baseline)) != len(baseline):
             raise CheckError(f"消息流 {name} 发送样本不足或基准标识重复")
+        positions = {token: i for i, token in enumerate(baseline)}
         for row in hops[1:]:
             actual = row["messages"]
             if actual != baseline:
@@ -161,12 +163,33 @@ def flow_issues(data, options):
                     ),
                     min(len(baseline), len(actual)),
                 )
-                yield finding(
+                counts = Counter(actual)
+                order = [positions[token] for token in counts if token in positions]
+                missing = len(baseline) - len(order)
+                duplicates = sum(
+                    counts[token] - 1 for token in counts if token in positions
+                )
+                unexpected = sum(
+                    counts[token] for token in counts if token not in positions
+                )
+                reordered = any(a > b for a, b in zip(order, order[1:]))
+                issue = finding(
                     "",
                     1,
                     "ROS-FLOW",
-                    f"{name} 的 {row['node']} 从第 {index+1} 条开始不一致，预期 {len(baseline)} 条，观测 {len(actual)} 条",
+                    f"{name} 的 {row['node']} 从第 {index+1} 条开始不一致，预期 {len(baseline)} 条，观测 {len(actual)} 条，缺失 {missing} 条、重复 {duplicates} 条、未知 {unexpected} 条，已知消息首次出现顺序{'异常' if reordered else '正常'}",
                 )
+                issue["delivery"] = dict(
+                    node=row["node"],
+                    sent=len(baseline),
+                    received=len(actual),
+                    missing=missing,
+                    duplicates=duplicates,
+                    unexpected=unexpected,
+                    reordered=reordered,
+                    first_mismatch=index + 1,
+                )
+                yield issue
 
 
 def ros_issues(data, options):
