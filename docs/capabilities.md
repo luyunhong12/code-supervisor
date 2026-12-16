@@ -17,7 +17,7 @@
 | java-http | Java 与前端静态分析 | 对照请求路径和接口声明 |
 | java-messages | 消息契约 | 核对 DTO 和 WebSocket 消息 |
 | compose-links | 部署配置 | 对照 Compose 服务、端口、网络和 Nginx 引用 |
-| twin-assets | 资源契约 | 核对模型与视频资源配置，实际设备需另行验证 |
+| twin-assets | 资源契约 | 核对 glTF 和 GLB 模型及其引用资源，示例的视频回归由 business-contracts 判定 |
 | python-docs / black / ruff | AST、Black、Ruff | 中文 Google 文档基础规则、格式、语法及静态错误；不是 Google 全文认证 |
 | parameter-docs | AST、tree-sitter、YAML节点、Expat、tomlkit/ConfigParser | Python/C++参数、YAML键、XML元素及属性内联注释、JSON参数表、TOML/INI逐项注释；兼容XML旧参数表，支持纯配置工程；不证明语义真实 |
 | pyright | Pyright | 静态类型；缺存根保留诊断，动态行为仍需测试 |
