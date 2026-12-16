@@ -508,3 +508,50 @@ def test_capability_catalog(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["supervisor", "capabilities"])
     assert cli.main() == 0
     assert "按条件(compile_database)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("count", [0, 1, 2])
+def test_result_cardinality(tmp_path, monkeypatch, count):
+    """模拟适配器遗漏和重复返回，核对门禁和完成率。
+
+    Args:
+        tmp_path: 临时项目。
+        monkeypatch: 模拟执行器。
+        count: 实际结果条数。
+    """
+    (tmp_path / "a.py").write_text('"""模块。"""')
+
+    def simulated(*args):
+        """按指定数量生成结果。
+
+        Args:
+            args: 内置执行器原始参数。
+        """
+        return [dict(id="python-docs", status="pass") for _ in range(count)]
+
+    monkeypatch.setattr(cli, "builtin_checks", simulated)
+    code, report = review(
+        tmp_path, monkeypatch, 'version=1\nsource=["a.py"]\nchecks=["python-docs"]'
+    )
+    assert code == (0 if count == 1 else 2)
+    assert report["completeness"]["completed"] == int(count == 1)
+    if count != 1:
+        assert report["results"][-1]["result_count"] == count
+
+
+@pytest.mark.parametrize("name", ["resource-monitor", "acceptance", "stability"])
+def test_recovery_evidence(name):
+    """恢复时限只认可配置了时限且实际完成的检查。
+
+    Args:
+        name: 提供恢复证据的检查。
+    """
+    cfg = dict(
+        checks=[name], commands=[], settings={name: dict(recovery_ms={"pause": 20})}
+    )
+    for status in ("pass", "fail", "error", "not-run"):
+        report = dict(
+            inventory=dict(languages=[]), results=[dict(id=name, status=status)]
+        )
+        gaps = completeness(cfg, report)["runtime_gaps"]
+        assert ("故障恢复时限" in gaps) == (status in {"error", "not-run"})

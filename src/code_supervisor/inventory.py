@@ -218,6 +218,28 @@ def recommendations(report, states, configured):
     ]
 
 
+def reconcile_results(cfg, results):
+    """每个配置项都应有唯一结果，缺失或重复时保留原始证据并阻断。
+
+    Args:
+        cfg: 已验证配置。
+        results: 本轮各执行器的结果列表。
+    """
+    counts = Counter(row["id"] for row in results)
+    configured = set(cfg["checks"]) | {item["id"] for item in cfg["commands"]}
+    for name in sorted(configured):
+        if counts[name] != 1:
+            results.append(
+                dict(
+                    id=name,
+                    status="error",
+                    selected=True,
+                    reason=f"已配置检查应有唯一结果，实际收到 {counts[name]} 条",
+                    result_count=counts[name],
+                )
+            )
+
+
 def completeness(cfg, report):
     """分开统计配置、结果、适用性与人工审查，不把未配置项作为通过。
 
@@ -258,6 +280,12 @@ def completeness(cfg, report):
     gaps = {}
     for label, (name, option) in risks.items():
         state = states[name]
+        if label == "故障恢复时限" and any(
+            states[check] in {"pass", "fail"}
+            and cfg.get("settings", {}).get(check, {}).get("recovery_ms")
+            for check in ("acceptance", "resource-monitor")
+        ):
+            continue
         if state in {"pass", "fail"}:
             if not option or cfg.get("settings", {}).get(name, {}).get(option):
                 continue

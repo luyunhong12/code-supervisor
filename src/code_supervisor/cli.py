@@ -23,6 +23,7 @@ from .onboarding import (
 from .inventory import (
     project_inventory,
     completeness,
+    reconcile_results,
     summary_lines,
     capability_catalog,
 )
@@ -407,6 +408,7 @@ def check(args):
     results.extend(
         advanced_checks(root, cfg, files, output, args.profile, args.run_commands)
     )
+    reconcile_results(cfg, results)
     required = set(cfg["required"].get(args.profile, []))
     if args.profile in {"stability", "release"}:
         required.update(cfg["required"].get("full", []))
