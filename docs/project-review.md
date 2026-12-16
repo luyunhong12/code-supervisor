@@ -391,3 +391,29 @@ ros_flows = { loopback = { nodes = ["source", "sink"], min_messages = 5, min_pro
 运行 `.venv/bin/python scripts/verify_tsan.py --compiler g++ --rounds 3`。脚本在临时目录生成同步和故意竞争的两个小程序，使用相同的线程检测参数构建。同步程序必须干净退出，竞争程序必须出现数据竞争警告并返回指定错误码。任一轮不符合预期即返回 2。此对照不能替代业务测试。
 
 本机默认环境遇到地址映射冲突。仅在可信的隔离测试环境中，对临时对照和驱动检查进程树使用相同的固定地址布局复测。固定布局降低进程地址随机化保护，不用于生产服务，不调整系统全局参数。请分别保留默认条件和诊断条件的结果。
+
+## ROS 2 接口和受管节点
+
+在已审核的版本上运行 `ros2-packages`，确认检查通过后，将输出的 `interface-snapshot.json` 保存到工程的版本库。后续检查使用固定参考文件，避免用当次结果覆盖基线。
+
+```toml
+[settings.ros2-packages]
+paths = ["src"]
+interface_baseline = "contracts/ros-interfaces.json"
+```
+
+比较范围为已发现的 ament_cmake 包。新接口可加入，删除、改名或改变已有声明会失败。消息、服务和动作保留字段顺序、常量、默认值与分段，忽略空行、行首尾空白和引号外的行注释。IDL 只对比去除首尾空白后的非空行。内部空格变更可能触发复核，仍需单独验证序列化兼容性。
+
+在 `acceptance` 或 `stability` 中配置 `ros_managed_nodes = ["/controller"]`，由测试命令在报告的 `ros_states` 中记录该节点从 `unconfigured` 开始的稳定状态，每次转换记录一次，省略中间态。支持配置、激活、停用、清理与关闭的正常路径。若要求必须激活或结束于指定状态，同时设置 `ros_states` 的完整预期序列。检查器不直接订阅节点。
+
+## 同一次运行检查资源与恢复
+
+在已有的 `[settings.resource-monitor]` 中加入下列配置，将 `{report}` 作为命令参数传给工作负载。
+
+```toml
+recovery_report = "events.json"
+recovery_ms = { pause = 500 }
+min_recoveries = { pause = 3 }
+```
+
+命令在副本中新建报告，按验收协议将三组 `fault_ms`、`detected_ms`、`recovered_ms` 放入 `recovery.pause` 数组。使用同一单调时钟的毫秒值，每组按顺序记录，场景内各次不能重叠。示例中每次从故障发生到恢复最多 500 毫秒。报告缺失、次数不足或复用旧文件均为执行错误。

@@ -79,6 +79,9 @@ OPTIONS = {
     "python-lock-order": {"locks"},
     "ros2-callbacks": {"guard_locks", "compile_database"},
     "resource-monitor": {
+        "recovery_report",
+        "recovery_ms",
+        "min_recoveries",
         "inputs",
         "argv",
         "limits",
@@ -506,6 +509,19 @@ def validate_settings(settings):
         if name == "resource-monitor":
             from .resources import METRICS
 
+            if ("recovery_report" in options) != ("recovery_ms" in options):
+                raise ValueError("recovery_report 和 recovery_ms 必须同时配置")
+            if "recovery_report" in options:
+                from pathlib import Path
+
+                report = options["recovery_report"]
+                if (
+                    not isinstance(report, str)
+                    or not report.strip()
+                    or Path(report).is_absolute()
+                    or ".." in Path(report).parts
+                ):
+                    raise ValueError("recovery_report 需要副本内相对路径")
             group = options.get("process_group", False)
             minimum_processes = options.get("min_processes", 1)
             if (

@@ -273,7 +273,14 @@ def monitor(root, files, options, output):
     if not Path("/proc/self/stat").is_file():
         raise CheckError("资源采样需要 Linux procfs")
     work = snapshot(root, output, options)
-    command = argv(options, "argv", {"{workspace}": str(work)})
+    replacements = {"{workspace}": str(work)}
+    report = None
+    if "recovery_report" in options:
+        report = work / options["recovery_report"]
+        if report.exists() or report.resolve() != report.absolute():
+            raise CheckError("恢复报告必须由本轮命令在副本内新建")
+        replacements["{report}"] = str(report)
+    command = argv(options, "argv", replacements)
     group = options.get("process_group", False)
     tracker = Monitor(output, options.get("interval_ms", 500) / 1000, group)
     result = execute(
@@ -364,4 +371,17 @@ def monitor(root, files, options, output):
                         f"{key} 连续三个窗口中位数上升，增量 {increase:.3f} 超过 {limit}，请排查资源未释放",
                     )
                 )
+    if report is not None:
+        from .acceptance import recovery_times
+        from .runtime_contracts import read_json
+
+        if not report.is_file() or report.resolve() != report.absolute():
+            raise CheckError("缺少本轮恢复报告或路径包含链接")
+        data = read_json(report)
+        if not isinstance(data, dict):
+            raise CheckError("恢复报告必须为 JSON 对象")
+        result["recovery_ms"] = recovery_times(
+            data, options["recovery_ms"], issues, options.get("min_recoveries")
+        )
+        result["recovery_report"] = str(report)
     return dict(result, status="fail" if issues else "pass", findings=issues)

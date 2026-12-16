@@ -945,3 +945,51 @@ def test_ros_flow_validation(name):
     """
     with pytest.raises(ValueError, match="ros_flows"):
         validate_settings({name: dict(ros_flows={})})
+
+
+@pytest.mark.parametrize(
+    "limit,count,status", [(50, 1, "pass"), (49, 1, "fail"), (50, 2, "error")]
+)
+def test_monitor_recovery(tmp_path, limit, count, status):
+    """联合判定资源峰值、恢复时限和次数。
+
+    Args:
+        tmp_path: 隔离工程。
+        limit: 毫秒上限。
+        count: 至少需要的次数。
+        status: 预期状态。
+    """
+    data = {
+        "recovery": {"pause": {"fault_ms": 0, "detected_ms": 30, "recovered_ms": 50}}
+    }
+    row = measure(
+        tmp_path,
+        f"import time,sys,pathlib;time.sleep(0.2);pathlib.Path(sys.argv[1]).write_text({json.dumps(data)!r})",
+        argv=["{python}", "measure.py", "{report}"],
+        recovery_report="events.json",
+        recovery_ms={"pause": limit},
+        min_recoveries={"pause": count},
+    )
+    assert row["status"] == status, row
+    if status != "error":
+        assert row["recovery_ms"] == {"pause": 50}
+
+
+def test_monitor_report_guard(tmp_path):
+    """拒绝缺少时限、越界路径和复用输入。
+
+    Args:
+        tmp_path: 隔离工程。
+    """
+    with pytest.raises(ValueError):
+        measure(tmp_path, "", recovery_report="events.json")
+    with pytest.raises(ValueError):
+        measure(
+            tmp_path, "", recovery_report="../events.json", recovery_ms={"pause": 1}
+        )
+    assert (
+        measure(
+            tmp_path, "pass", recovery_report="measure.py", recovery_ms={"pause": 1}
+        )["status"]
+        == "error"
+    )
