@@ -417,3 +417,17 @@ min_recoveries = { pause = 3 }
 ```
 
 命令在副本中新建报告，按验收协议将三组 `fault_ms`、`detected_ms`、`recovered_ms` 放入 `recovery.pause` 数组。使用同一单调时钟的毫秒值，每组按顺序记录，场景内各次不能重叠。示例中每次从故障发生到恢复最多 500 毫秒。报告缺失、次数不足或复用旧文件均为执行错误。
+
+## 阅读 C++ 运行时诊断
+
+在 `report.json` 中找到 `cpp-sanitizers` 或 `cpp-thread` 的 `findings`。每个测试按检测器归类，同一类中的多次事件可在 `events` 数组逐条查看。
+
+| 事件 | 核对方式 |
+| --- | --- |
+| `null-pointer`、`heap-use-after-free`、`stack-use-after-scope` 等 | 查看访问行，若有 `released_at` 和 `allocated_at`，对照释放和分配的调用栈 |
+| `data-race` | 对照 `accesses` 中两次访问的线程、读写方向和字节数，核实共享数据的同步条件 |
+| `lock-order-inversion` | 对照 `cycle` 和 `acquisitions` 中的持有锁与新获取锁，在同一次日志内核实锁顺序 |
+
+这些字段来自实际运行日志。栈帧按已选源码路径后缀匹配，若外部库有同名路径，请结合原始栈核实。缺少匹配位置或明细时仍保留检测器告警。锁环只提示可能发生循环等待。未执行的分支和线程交错需要单独验证。
+
+插桩测试的 CTest 用例异常终止可产生 `CTEST-ABNORMAL`，请在对应包的 XML 和日志中查看原因。对于直接执行的 POSIX 命令，若进程收到终止信号，结果会保留负返回码和 `signal` 名称。普通非零退出码沿用项目配置，不据此推断信号。

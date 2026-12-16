@@ -132,3 +132,57 @@ WARNING: ThreadSanitizer: lock-order-inversion
         dict(held="M12", acquired="M11", file="src/a.cpp", line=7),
     ]
     assert partial["cycle"] == [] and partial["acquisitions"] == []
+
+
+def test_abnormal_events(tmp_path):
+    """核对真实 CTest 的异常类别，不将普通失败或日志文本当成崩溃。
+
+    Args:
+        tmp_path: 证据目录。
+    """
+    suite = ET.Element("testsuite")
+    for message in [
+        "SEGFAULT",
+        "Subprocess aborted",
+        "NUMERICAL",
+        "ILLEGAL",
+        "Subprocess terminated",
+        "Failed",
+    ]:
+        case = ET.SubElement(suite, "testcase", name=message)
+        ET.SubElement(case, "failure", message=message)
+        ET.SubElement(case, "system-out").text = "SEGFAULT"
+    ET.ElementTree(suite).write(tmp_path / "sanitizer-tests.xml")
+    issues = list(sanitizer_issues(tmp_path, []))
+    assert len(issues) == 5
+    assert all(
+        issue["rule"] == "CTEST-ABNORMAL" and "Failed" not in issue["message"]
+        for issue in issues
+    )
+
+
+def test_signal_events(tmp_path):
+    """直接子进程信号和同值的普通退出码须分开处理。
+
+    Args:
+        tmp_path: 进程日志目录。
+    """
+    import os
+    import signal
+    from code_supervisor.process import execute
+
+    if os.name == "posix":
+        result = execute(
+            ["{python}", "-c", "import os,signal;os.kill(os.getpid(),signal.SIGTERM)"],
+            tmp_path,
+            tmp_path / "term.log",
+            finding_codes=(-signal.SIGTERM,),
+        )
+        assert result["status"] == "error" and result["signal"] == "SIGTERM"
+    normal = execute(
+        ["{python}", "-c", "raise SystemExit(143)"],
+        tmp_path,
+        tmp_path / "exit.log",
+        finding_codes=(143,),
+    )
+    assert normal["status"] == "fail" and "signal" not in normal

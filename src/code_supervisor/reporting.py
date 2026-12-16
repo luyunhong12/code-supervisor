@@ -383,6 +383,7 @@ def risk_list(report):
         "RESOURCE-GROWTH",
         "RESOURCE-DRIFT",
         "TSAN",
+        "CTEST-ABNORMAL",
         "ASAN",
         "LSAN",
         "UBSAN",

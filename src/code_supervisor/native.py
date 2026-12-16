@@ -924,6 +924,23 @@ def sanitizer_issues(output, packages, files=()):
                 raise CheckError(
                     f"{label} / {name} 的运行环境异常 {', '.join(problems)}"
                 )
+            for failure in case.findall("failure"):
+                reason = failure.get("message", "").strip()
+                crash = {
+                    "segfault": "段错误",
+                    "subprocess aborted": "子进程异常中止",
+                    "numerical": "算术异常",
+                    "illegal": "非法指令",
+                    "subprocess terminated": "子进程被终止",
+                    "bus error": "总线错误",
+                }.get(reason.lower())
+                if crash:
+                    yield finding(
+                        "",
+                        1,
+                        "CTEST-ABNORMAL",
+                        f"{label}.xml 的测试 {name} 出现{crash}（{reason}），请核对用例日志",
+                    )
             for rule, pattern in patterns.items():
                 if re.search(pattern, text, re.MULTILINE):
                     events = list(sanitizer_events(rule, text, files))

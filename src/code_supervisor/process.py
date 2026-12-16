@@ -54,6 +54,16 @@ def execute(argv, cwd, log, timeout=120, finding_codes=(1,), *, monitor=None):
                         else "fail" if code in finding_codes else "error"
                     ),
                 )
+                if os.name == "posix" and code < 0:
+                    try:
+                        name = signal.Signals(-code).name
+                    except ValueError:
+                        name = f"signal {-code}"
+                    result.update(
+                        status="error",
+                        signal=name,
+                        reason=f"进程因信号 {name} 终止，详见 {log}",
+                    )
             except (Exception, KeyboardInterrupt) as exc:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
