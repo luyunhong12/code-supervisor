@@ -1,0 +1,11 @@
+version = 1
+source = ["src"]
+policy = ["package.json", "package-lock.json"]
+checks = ["java-static", "java-messages"]
+[required]
+full = ["java-static", "java-messages"]
+deep = ["java-static", "java-messages"]
+[settings.java-messages]
+dto = "src/TelemetryDTO.java"
+inputs = ["src", "package.json"]
+argv = ["node", "src/transport.mjs", "{run_id}", "{report}"]

@@ -87,3 +87,16 @@ Maven 非零退出、超时、缺失工具或未授权的必需命令均不能�
 [示例](../examples/spring-demo) 的 java-http 读取 frontend 目录中已扫描的脚本。需要允许执行命令，并能从该目录解析 typescript 和处理 Vue 文件所需的 @vue/compiler-sfc。示例使用仓库根目录的开发依赖。现有 Vue 2 工程可将解析依赖放在独立的父级工具目录，检查脚本不运行 Vue 业务代码。如需单独使用 java-http，它会先执行 java-spring 的服务声明检查。
 
 支持 axios 或 request 的对象调用和 get、post、put、delete、patch 方法。仅处理静态网关相对路径，拼接的变量和模板插值按单个路径段处理。按 lb://、单个 `Path=/前缀/**` 及可选 StripPrefix 路由匹配，检查 HTTP 方法、路径和显式必填 RequestParam 名称。无法解析的动态请求对象、复杂路由、无已识别调用等情况不会通过。未识别的包装函数、别名、运行时拦截器、请求体及响应字段均不在此规则范围内。
+
+## Python 仿真、WebSocket 与 Java DTO
+
+[无硬件示例](../examples/twin-demo) 通过 Node.js 在本机回环地址和随机端口传输 Python 生成的两帧遥测。java-messages 使用 JDK 读取 DTO，逐帧比对字段名、类型、顺序和收发值。它不连接设备或实际业务服务。
+
+```bash
+npm ci --prefix examples/twin-demo --ignore-scripts
+.venv/bin/supervisor check examples/twin-demo --profile full --run-commands --strict-scope
+```
+
+适配自己的工程时，在 dto 指定一个无继承的 Java 类，inputs 包含所选源码、运行程序和必要依赖。检查器会在独立副本中运行 argv，替换独立参数 {run_id} 和 {report}。可信运行程序须写入包含 run_id、emitted、received 的本轮 JSON 文件。两端均为非空有序消息数组。报告含原始遥测，请使用脱敏场景。
+
+当前按扁平、非空、字段集严格相同的 JSON 对象检查。支持 String、boolean、int、long、float、double 和对应包装类型。长整数按 JavaScript 安全整数范围核对。静态及 transient 字段不参与检查，不支持嵌套对象、继承及自定义序列化。本检查不证明实际 Jackson 序列化行为或现场链路可靠性。

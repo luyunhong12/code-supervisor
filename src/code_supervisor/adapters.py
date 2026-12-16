@@ -7,6 +7,7 @@ import time
 
 # 模块、函数、语言、默认模式、是否执行项目代码或网络请求。
 REGISTRY = {
+    "java-messages": ("telemetry", "messages", "java", "full", True),
     "java-http": ("http_contracts", "http", "java", "full", True),
     "java-spring": ("spring", "spring", "java", "quick", False),
     "java-vulnerabilities": (
@@ -85,6 +86,7 @@ COMMON = {"profile", "timeout", "files"}
 NATIVE = {"inputs", "cmake_source", "configure_args", "jobs"}
 MULTI_PACKAGE = NATIVE | {"colcon_packages"}
 OPTIONS = {
+    "java-messages": {"inputs", "argv", "dto", "release"},
     "java-http": {"release", "contract", "frontend"},
     "java-spring": {"release", "contract"},
     "java-vulnerabilities": {"inputs", "public_groups"},
@@ -242,6 +244,13 @@ def validate_settings(settings):
             raise ValueError(f"{name} 需要 contract 服务清单")
         if name == "java-vulnerabilities" and not options.get("public_groups"):
             raise ValueError("须配置 public_groups 指定可公开查询的 Maven 分组")
+        if name == "java-messages" and (
+            not isinstance(options.get("dto"), str)
+            or not options["dto"].endswith(".java")
+            or not options.get("inputs")
+            or not options.get("argv")
+        ):
+            raise ValueError("java-messages 需要 dto、inputs 和 argv")
         if "javadoc" in options and type(options["javadoc"]) is not bool:
             raise ValueError("java-static.javadoc 必须是布尔值")
         if "release" in options and (

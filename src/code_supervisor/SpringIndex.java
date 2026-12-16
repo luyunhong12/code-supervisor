@@ -106,6 +106,25 @@ class SpringIndex {
         emit(out, file, "1", "done");
     }
 
+    private static void fields(CompilationUnitTree unit, PrintWriter out) {
+        for (var node : unit.getTypeDecls()) {
+            if (!(node instanceof ClassTree type)) continue;
+            if (type.getKind() != Tree.Kind.CLASS || type.getExtendsClause() != null
+                    || !unit.getSourceFile().getName().endsWith("/" + type.getSimpleName() + ".java")) {
+                throw new IllegalArgumentException("仅支持单一无继承 DTO 类");
+            }
+            for (var member : type.getMembers()) {
+                if (!(member instanceof VariableTree field)) continue;
+                var flags = field.getModifiers().getFlags();
+                if (flags.contains(Modifier.STATIC) || flags.contains(Modifier.TRANSIENT)) continue;
+                if (annotation(field.getModifiers(), "JsonIgnore","JsonProperty","JsonAlias","JsonUnwrapped") != null) {
+                    throw new IllegalArgumentException("自定义序列化字段需要人工核实");
+                }
+                emit(out, field.getName().toString(), field.getType().toString());
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         var compiler = ToolProvider.getSystemJavaCompiler();
         var paths = Files.readAllLines(Path.of(args[0])).stream().map(Path::of).toList();
@@ -115,7 +134,10 @@ class SpringIndex {
             var task = (JavacTask) compiler.getTask(null, manager, diagnostics,
                     List.of("-proc:none", "--release", args[2]), null, manager.getJavaFileObjectsFromPaths(paths));
             var positions = Trees.instance(task).getSourcePositions();
-            for (var unit : task.parse()) index(unit, positions, report);
+            for (var unit : task.parse()) {
+                if (args.length == 4 && args[3].equals("dto")) fields(unit, report);
+                else index(unit, positions, report);
+            }
             for (var item : diagnostics.getDiagnostics()) {
                 if (item.getKind() == Diagnostic.Kind.ERROR) throw new IllegalArgumentException(item.toString());
             }
