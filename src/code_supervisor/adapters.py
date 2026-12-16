@@ -106,11 +106,12 @@ OPTIONS = {
         "ros_topics",
         "ros_flows",
         "ros_states",
+        "ros_managed_nodes",
         "recovery_ms",
         "min_recoveries",
         "required_checks",
     },
-    "ros2-packages": {"paths"},
+    "ros2-packages": {"paths", "interface_baseline"},
     "js-complexity": {
         "max_params",
         "max_statements",
@@ -172,6 +173,7 @@ OPTIONS = {
         "ros_topics",
         "ros_flows",
         "ros_states",
+        "ros_managed_nodes",
         "recovery_ms",
         "min_recoveries",
         "required_checks",
@@ -192,6 +194,10 @@ def validate_settings(settings):
     for name, options in settings.items():
         if not isinstance(options, dict) or set(options) - (COMMON | OPTIONS[name]):
             raise ValueError(f"{name} 含未知设置项")
+        if "interface_baseline" in options:
+            baseline = options["interface_baseline"]
+            if not isinstance(baseline, str) or not baseline.strip():
+                raise ValueError("interface_baseline 需要工程内的快照路径")
         if "compile_database" in options and (
             not isinstance(options["compile_database"], str)
             or not options["compile_database"].strip()
@@ -246,7 +252,9 @@ def validate_settings(settings):
                 or len(required) != len(set(required))
             ):
                 raise ValueError("required_checks 必须是不重复的非空判据名称列表")
-        if {"ros_topics", "ros_states", "ros_flows"}.intersection(options):
+        if {"ros_topics", "ros_states", "ros_managed_nodes", "ros_flows"}.intersection(
+            options
+        ):
             from .acceptance import validate_ros
 
             validate_ros(options)

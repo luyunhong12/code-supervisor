@@ -43,7 +43,36 @@ def field_issues(path, lines):
         names.add(name)
 
 
-def interfaces(root, folder, cmake, issues):
+def compare_interfaces(root, baseline, snapshot):
+    """逐个比对已登记的接口，允许增加新接口。
+
+    Args:
+        root: 工程目录。
+        baseline: 参考快照相对路径。
+        snapshot: 当前包名和接口路径对应的声明。
+    """
+    from .runtime_contracts import read_json
+
+    path = inside(root, baseline)
+    if not path.is_file() or baseline.startswith("/") or (root / baseline).is_symlink():
+        raise CheckError("接口基线需要工程内的普通文件")
+    expected = read_json(path)
+    if not isinstance(expected, dict) or not expected:
+        raise CheckError("接口基线需要非空映射")
+    for key, lines in expected.items():
+        if (
+            not key.strip()
+            or not isinstance(lines, list)
+            or any(not isinstance(line, str) or not line.strip() for line in lines)
+        ):
+            raise CheckError("接口声明基线格式无效")
+        if key not in snapshot:
+            yield finding("", 1, "ROS-INTERFACE-REMOVED", f"接口已删除 {key}")
+        elif lines != snapshot[key]:
+            yield finding("", 1, "ROS-INTERFACE-CHANGED", f"接口声明已改变 {key}")
+
+
+def interfaces(root, folder, cmake, issues, snapshot, package):
     """检查简单字面量接口登记、文件存在性和请求响应分段。
 
     Args:
@@ -51,6 +80,8 @@ def interfaces(root, folder, cmake, issues):
         folder: 当前包路径。
         cmake: 去除行注释后的构建文本。
         issues: 需要追加的错误列表。
+        snapshot: 用于保存接口声明的映射。
+        package: 包名。
     """
     name = (folder / "CMakeLists.txt").relative_to(root).as_posix()
     calls = re.findall(r"\brosidl_generate_interfaces\s*\(([^)]*)\)", cmake, re.I)
@@ -73,8 +104,13 @@ def interfaces(root, folder, cmake, issues):
             if path.suffix != "." + kind:
                 continue
             actual.add(path.relative_to(folder).as_posix())
+            comment = re.compile(r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|#.*""")
             lines = [
-                line.partition("#")[0].strip() for line in path.read_text().splitlines()
+                (line if separators is None else comment.sub(r"\1", line)).strip()
+                for line in path.read_text().splitlines()
+            ]
+            snapshot[f"{package}/{path.relative_to(folder).as_posix()}"] = [
+                line for line in lines if line
             ]
             if separators is not None:
                 issues.extend(field_issues(path.relative_to(root).as_posix(), lines))
@@ -103,6 +139,7 @@ def ros_packages(root, files, options, output):
         options: paths 指定包清单或工作空间源目录。
         output: 证据目录。
     """
+    snapshot = {}
     manifests = set()
     for name in options.get("paths", ["src"]):
         path = inside(root, name)
@@ -161,7 +198,12 @@ def ros_packages(root, files, options, output):
                         "CMake project 与包名不一致或无法静态解析",
                     )
                 )
-            packages[name]["interfaces"] = interfaces(root, path.parent, text, issues)
+            packages[name]["interfaces"] = interfaces(
+                root, path.parent, text, issues, snapshot, name
+            )
+    if "interface_baseline" in options:
+        issues.extend(compare_interfaces(root, options["interface_baseline"], snapshot))
+    artifact = save(output, "interface-snapshot", snapshot)
     try:
         TopologicalSorter(graph).prepare()
     except CycleError as exc:
@@ -172,6 +214,7 @@ def ros_packages(root, files, options, output):
         status="fail" if issues else "pass",
         findings=issues,
         evidence=save(output, "packages", packages),
+        interface_snapshot=artifact,
         scope="静态包名、无条件构建依赖和 ament_cmake 字面量接口登记；不展开宏或验证运行时通信",
     )
 

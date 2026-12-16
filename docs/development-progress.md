@@ -233,3 +233,7 @@ Clang-Tidy 保留 clang-analyzer、bugprone 和 performance 三组统一规则�
 ## 第五十三轮验证
 
 `cpp-mutation` 可启用 `extended = true`，增加 `<=`、`>=` 的边界收缩和函数体内布尔常量翻转。按 `cpp-mutation.json` 中的 `mutation_id` 配置 `equivalent_reviews`，每项填写 `reviewer` 和 `reason`。复核记录只用于审计，存活仍失败，过期或未匹配的记录报错。隔离复制 cpp-demo 实测两个变异，减号改加号被测试发现，`>=` 改 `>` 存活，需人工分析零值语义。
+
+## 第五十四轮验证
+
+`ros2-packages` 输出 `interface-snapshot.json`，可用 `interface_baseline` 指向审核过的工程内快照。隔离工作空间的 7 个接口原样复查通过。测试覆盖字段顺序、带井号的字符串、接口改名、空基线以及受管节点的非法状态转换。`ros_managed_nodes` 依赖项目提供稳定状态序列，未实测受管设备。

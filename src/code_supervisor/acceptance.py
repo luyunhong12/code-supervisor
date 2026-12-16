@@ -82,6 +82,15 @@ def validate_ros(options):
                 or not 1 <= spec["min_processes"] <= len(spec["nodes"])
             ):
                 raise ValueError("ros_flows 需要唯一有序节点以及有效的最少消息和进程数")
+    if "ros_managed_nodes" in options:
+        nodes = options["ros_managed_nodes"]
+        if (
+            not isinstance(nodes, list)
+            or not nodes
+            or any(not isinstance(n, str) or not n.strip() for n in nodes)
+            or len(set(nodes)) != len(nodes)
+        ):
+            raise ValueError("ros_managed_nodes 需要唯一的非空节点名称列表")
     for field in ("ros_topics", "ros_states"):
         if field not in options:
             continue
@@ -167,6 +176,21 @@ def ros_issues(data, options):
         data: 本轮项目命令提供的证据。
         options: 预期话题与节点序列。
     """
+    transitions = {
+        "unconfigured": {"inactive", "finalized"},
+        "inactive": {"active", "unconfigured", "finalized"},
+        "active": {"inactive", "finalized"},
+        "finalized": set(),
+    }
+    for node in options.get("ros_managed_nodes", []):
+        observed = data.get("ros_states")
+        states = observed.get(node) if isinstance(observed, dict) else None
+        if not valid_states(states):
+            raise CheckError(f"节点 {node} 缺少完整的生命周期轨迹")
+        if states[0] != "unconfigured" or any(
+            b not in transitions.get(a, set()) for a, b in zip(states, states[1:])
+        ):
+            yield finding("", 1, "ROS-TRANSITION", f"{node} 非法生命周期轨迹 {states}")
     for field in ("ros_topics", "ros_states"):
         observed = data.get(field)
         for name, expected in options.get(field, {}).items():
