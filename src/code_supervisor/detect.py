@@ -1,12 +1,13 @@
 """识别工程结构并生成可审阅的配置草稿。"""
 
+import ast
 import re
 from pathlib import Path
 from xml.etree import ElementTree
 import tomlkit
 from .config import walk, source_language
 from .java.project import java_release
-from .inventory import JAVA_BUILD
+from .inventory import JAVA_BUILD, source_category
 
 
 def draft(root):
@@ -16,10 +17,18 @@ def draft(root):
         root: 待初始化的项目根目录。
     """
     manifests = []
+    locks = []
     features = set()
     languages = set()
     for path in walk(root):
         rel = path.relative_to(root)
+        if (
+            path.name == "package-lock.json"
+            and source_category(rel.as_posix()) == "project"
+            and (path.parent / "package.json").is_file()
+            and not (path.parent / "package.json").is_symlink()
+        ):
+            locks.append(rel.parent.as_posix())
         if any(
             part in {"third_party", "external", "third-party"} for part in rel.parts
         ):
@@ -90,17 +99,198 @@ def draft(root):
     doc.add(
         tomlkit.comment("建议按工程实际配置后启用 " + ", ".join(sorted(suggestions)))
     )
-    doc.add(tomlkit.comment("请补充真实 tests 命令，确认工具和源码范围"))
     doc["version"] = 1
     doc["source"] = ["."]
+    if locks and "javascript" in languages:
+        checks.append("npm-lock")
     doc["checks"] = checks
     doc["required"] = {"full": ["tests"], "deep": ["tests"]}
     doc["settings"] = {"parameter-docs": {"paths": []}}
+    if "npm-lock" in checks:
+        doc["settings"]["npm-lock"] = {"paths": sorted(locks)}
     if "java" in languages:
         add_java_settings(root, doc)
+    add_test_commands(root, doc)
     if manifests:
         doc["settings"]["ros2-packages"] = {"paths": manifests}
     return tomlkit.dumps(doc)
+
+
+def documented_tests(root):
+    """只采纳工程文档和 CI 中可核实的测试入口，不拼接 shell 命令。
+
+    Args:
+        root: 工程根目录。
+    """
+    found = set()
+    for path in walk(root):
+        rel = path.relative_to(root)
+        if source_category(rel.as_posix()) != "project":
+            continue
+        if path.name.lower() == "readme.md":
+            snippets = re.findall(r"`([^`\n]+)`", path.read_text(errors="replace"))
+        elif rel.parts[:2] == (".github", "workflows") and path.suffix in {
+            ".yml",
+            ".yaml",
+        }:
+            snippets = re.findall(
+                r"(?m)^[ \t]*-?[ \t]*run:[ \t]*(.+)$", path.read_text(errors="replace")
+            )
+        else:
+            continue
+        for snippet in snippets:
+            words = snippet.split()
+            if len(words) == 3 and words[:2] == ["node", "--test"]:
+                name = words[2]
+                if not name.endswith((".test.cjs", ".test.mjs", ".test.js")):
+                    continue
+                runner = "node"
+            elif (
+                len(words) in (6, 7)
+                and words[0] in {"python", "python3"}
+                and words[1:5] == ["-m", "unittest", "discover", "-s"]
+                and (len(words) == 6 or words[6] == "-v")
+            ):
+                name = words[5]
+                runner = "unittest"
+            else:
+                continue
+            if not re.fullmatch(r"[\w.][\w./-]*", name) or ".." in Path(name).parts:
+                continue
+            target = root / name
+            if (
+                not target.resolve().is_relative_to(root.resolve())
+                or target.is_symlink()
+                or source_category(name) != "project"
+            ):
+                continue
+            if runner == "node" and target.is_file():
+                found.add(("node", "--test", "--test-reporter=tap", name))
+            elif (
+                runner == "unittest"
+                and target.is_dir()
+                and any(
+                    p.name.startswith("test") and p.suffix == ".py"
+                    for p in walk(target)
+                )
+            ):
+                found.add(("{python}", "-m", "unittest", "discover", "-s", name, "-v"))
+    return sorted(found)
+
+
+def add_test_commands(root, doc):
+    """把实际测试逐项纳入 full 和 deep，未找到入口时保留缺口。
+
+    Args:
+        root: 工程根目录。
+        doc: 配置草稿。
+    """
+    tests = documented_tests(root)
+    if not tests:
+        doc.add(tomlkit.comment("请补充真实 tests 命令，确认工具和源码范围"))
+        return
+    commands = doc.setdefault("commands", [])
+    for index, argv in enumerate(tests, 1):
+        name = "tests" if index == 1 else f"tests-{index}"
+        commands.append(
+            dict(
+                id=name,
+                argv=list(argv),
+                profile="full",
+                timeout=300,
+                finding_codes=[1],
+                test_format="node-tap" if argv[0] == "node" else "unittest",
+            )
+        )
+        for profile in ("full", "deep"):
+            if name not in doc["required"][profile]:
+                doc["required"][profile].append(name)
+
+
+def preparation_plan(root, command):
+    """识别本地缓存、准备和验包均有明确证据的 Maven 独立构建。
+
+    Args:
+        root: 项目根目录。
+        command: 已识别的 Maven 构建命令。
+    """
+    source = Path(command["java_source"])
+    args = command["argv"]
+    if args[0] != "mvn" or "-f" not in args:
+        return {}
+    pom = Path(args[args.index("-f") + 1])
+    final = (
+        ElementTree.parse(root / pom).findtext("./{*}build/{*}finalName", "").strip()
+    )
+    if not re.fullmatch(r"[\w.-]+", final):
+        return {}
+    cache = source.parent.parent
+    if cache.name != "downloads" or not source.parent.name.endswith("-src"):
+        return {}
+    candidates = []
+    scripts = preparation_scripts(root, source.as_posix())
+    for name in scripts:
+        script = Path(name)
+        if script.suffix != ".py" or script.parent != cache.parent:
+            continue
+        text = (root / script).read_text(errors="replace")
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            continue
+        calls = {
+            ast.unparse(node.func).split(".")[-1]
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+        }
+        if not {"prepare", "verify", "sha256"} <= calls or not any(
+            isinstance(node, ast.Constant) and node.value == "--prepare"
+            for node in ast.walk(tree)
+        ):
+            continue
+        cache_paths = [
+            (node.value.left.id, node.value.right.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.BinOp)
+            and isinstance(node.value.op, ast.Div)
+            and isinstance(node.value.left, ast.Name)
+            and isinstance(node.value.right, ast.Constant)
+            and isinstance(node.value.right.value, str)
+        ]
+        roots = {key for key, file in cache_paths if file == source.parent.name}
+        inputs = [
+            file
+            for key, file in cache_paths
+            if key in roots and re.fullmatch(r"[\w.-]+\.(?:tar\.gz|zip|jar)", file)
+        ]
+        if not inputs:
+            continue
+        call = r"(?m)^[ \t]*python3?[ \t]+" + re.escape(name) + r"[ \t]+"
+        for caller in scripts:
+            if not caller.endswith(".sh"):
+                continue
+            shell = (root / caller).read_text(errors="replace")
+            if not re.search(call + r"--prepare[ \t]*$", shell) or not re.search(
+                call + r"[^\n]*" + re.escape(final) + r'\.jar(?:\.tmp)?["\x27]?[ \t]*$',
+                shell,
+            ):
+                continue
+            artifact = (pom.parent / "target" / (final + ".jar")).as_posix()
+            candidates.append(
+                dict(
+                    inputs=[
+                        name,
+                        pom.as_posix(),
+                        *((cache / file).as_posix() for file in inputs),
+                    ],
+                    prepare=["{python}", name, "--prepare"],
+                    artifact=artifact,
+                    verify=["{python}", name, artifact],
+                )
+            )
+            break
+    return candidates[0] if len(candidates) == 1 else {}
 
 
 def java_template(root):
@@ -132,6 +322,7 @@ def add_java_settings(root, doc):
     if commands:
         for command in commands:
             if source := command.get("java_source"):
+                command.update(preparation_plan(root, command))
                 scripts = list(build_hints(root, source))
                 hint = "、".join(scripts) or "未找到直接引用该路径的脚本"
                 doc.add(

@@ -50,6 +50,10 @@ def java_static(root, files, options, output):
     seen = set()
     manual = []
     reviews = {
+        "JAVA-CATCH-ASSERTION": "测试在正常路径末尾调用 fail，核对捕获类型是否过宽。",
+        "JAVA-CATCH-TRANSLATION": "空 catch 后直接抛出统一异常，核对业务错误码和异常原因。",
+        "JAVA-CATCH-REJECTION": "后继路径调用拒绝或关闭操作，核对目标连接与失败处理。",
+        "JAVA-CATCH-FALLBACK": "异常后返回字面量默认值，核对是否允许降级及是否需要记录。",
         "JAVA-ARRAY-ASSIGNABILITY": "人工核对数组元素的赋值方向，当前判断目标类能否赋给元素类型。",
         "JAVA-FIRST-ELEMENT": "增强 for 在首个元素直接返回 instanceof 的结果，请人工核对是否需要遍历后续元素。",
     }
@@ -74,7 +78,13 @@ def java_static(root, files, options, output):
         if len(fields) == 2 and fields[1] in reviews:
             line, rule = fields
             manual.append(
-                dict(file=name, line=int(line), rule=rule, reason=reviews[rule])
+                dict(
+                    file=name,
+                    line=int(line),
+                    rule=rule,
+                    reason=("人工复核 " if rule.startswith("JAVA-CATCH-") else "")
+                    + reviews[rule],
+                )
             )
             continue
         if len(fields) == 3 and fields[1] == "JAVA-SYNTAX":

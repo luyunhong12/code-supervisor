@@ -159,3 +159,54 @@ def junit_result(path, result):
             raise ValueError("JUnit 失败记录与退出码不一致")
     except (ElementTree.ParseError, OSError, ValueError, RecursionError) as exc:
         result.update(status="error", reason=str(exc))
+
+
+def record_test_summary(result, format_name):
+    """校验明确指定的测试运行器摘要，拒绝空跑、跳过或缺少证据。
+
+    Args:
+        result: 进程状态与日志路径。
+        format_name: Node TAP 或 Python unittest 文本格式。
+    """
+    import re
+
+    if result["status"] == "error":
+        return
+    text = Path(result["log"]).read_text(errors="replace")
+    if format_name == "node-tap":
+        rows = re.findall(
+            r"^# (tests|pass|fail|skipped|cancelled|todo) (\d+)\s*$", text, re.M
+        )
+        counts = {name: int(value) for name, value in rows}
+        if len(rows) != 6 or len(counts) != 6:
+            result.update(status="error", reason="Node TAP 测试摘要缺失或重复")
+            return
+        total = counts["tests"]
+        failed = counts["fail"]
+        skipped = counts["skipped"] + counts["cancelled"] + counts["todo"]
+        if counts["pass"] + failed + skipped != total:
+            result.update(status="error", reason="Node TAP 测试数量不一致")
+            return
+    else:
+        rows = re.findall(
+            r"^Ran (\d+) tests? in [\d.]+s\s*\n(OK|FAILED)(?: \(([^\n]+)\))?\s*$",
+            text,
+            re.M,
+        )
+        if len(rows) != 1:
+            result.update(status="error", reason="unittest 测试摘要缺失或重复")
+            return
+        number, state, details = rows[0]
+        total = int(number)
+        counts = {k.strip(): int(v) for k, v in re.findall(r"([a-z ]+)=(\d+)", details)}
+        skipped = counts.get("skipped", 0)
+        failed = sum(
+            counts.get(key, 0) for key in ("failures", "errors", "unexpected successes")
+        )
+        if state == "FAILED":
+            result["status"] = "fail"
+    result.update(tests=total - skipped, tests_skipped=skipped, tests_failed=failed)
+    if not total or skipped:
+        result.update(status="error", reason="测试为空或存在未执行用例")
+    elif failed:
+        result["status"] = "fail"

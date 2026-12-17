@@ -90,7 +90,13 @@ def apply_exceptions(results, path, today=None):
             or len(matches) != 1
             or (
                 matches
-                and matches[0].get("rule") in {"ESLINT-PARSE-OR-CONFIG", "JS-PARSE"}
+                and matches[0].get("rule")
+                in {
+                    "ESLINT-PARSE-OR-CONFIG",
+                    "ESLINT-CONFIG-WARNING",
+                    "JS-PARSE",
+                    "JS-DOC-PARSE",
+                }
             )
         ):
             errors.append(item["id"] + ": 例外未精确匹配一条失败诊断，应移除或重新审核")

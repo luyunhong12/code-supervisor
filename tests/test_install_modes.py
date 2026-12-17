@@ -132,3 +132,60 @@ def test_runtime_path(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "dispatch", probe)
     assert cli.main() == 0
     assert os.environ["PATH"] == "original"
+
+
+def test_pin_scanner(tmp_path):
+    """固定扫描版本后，开发代码变更或报告失效不能影响已有入口。
+
+    Args:
+        tmp_path: 独立的模拟安装和开发目录。
+    """
+    import hashlib
+    import json
+    import sys
+
+    dev = tmp_path / "dev"
+    base = tmp_path / "scan"
+    for folder in ["node_modules", ".tools", ".venv/bin"]:
+        (base / folder).mkdir(parents=True)
+    (base / ".venv/bin/python").symlink_to(sys.executable)
+    (dev / "scripts").mkdir(parents=True)
+    script = dev / "scripts/pin_scanner.sh"
+    shutil.copy(ROOT / "scripts/pin_scanner.sh", script)
+    src = dev / "src/code_supervisor"
+    src.mkdir(parents=True)
+    (src / "__init__.py").touch()
+    code = src / "cli.py"
+    code.write_text("def main(): print('original')")
+    config = dev / "supervisor.toml"
+    config.write_text("version=1")
+    report = tmp_path / "report.json"
+    data = dict(
+        root=str(dev),
+        config=str(config),
+        config_sha256=hashlib.sha256(config.read_bytes()).hexdigest(),
+        profile="full",
+        exit_code=0,
+        source_unchanged=True,
+        results=[dict(id="tests", status="pass", tests=1)],
+        hashes={
+            str(f.relative_to(dev)): hashlib.sha256(f.read_bytes()).hexdigest()
+            for f in src.iterdir()
+        },
+        rule_set_version="v1",
+    )
+    report.write_text(json.dumps(data))
+    argv = ["bash", str(script), str(base), str(report)]
+    subprocess.run(argv, check=True)
+    storage = base / ".generated/scanners"
+    current = (storage / "current").resolve()
+    code.write_text("def main(): print('changed')")
+    assert subprocess.run(argv).returncode != 0
+    assert (storage / "current").resolve() == current
+    assert (
+        subprocess.check_output(
+            [storage / "supervisor-stable"], cwd=dev, text=True
+        ).strip()
+        == "original"
+    )
+    assert subprocess.run(["bash", str(script), str(dev), str(report)]).returncode != 0

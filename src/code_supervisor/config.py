@@ -191,6 +191,7 @@ def validate_command(item, ids):
         "timeout",
         "finding_codes",
         "java_source",
+        "test_format",
         "inputs",
         "prepare",
         "verify",
@@ -216,6 +217,13 @@ def validate_command(item, ids):
             or not all(isinstance(a, str) and a and "\0" not in a for a in argv)
         ):
             raise ValueError(f"{name}: {key} 必须是非空字符串数组")
+    if "test_format" in item and (
+        item["test_format"] not in ("unittest", "node-tap")
+        or any("{junit}" in arg for arg in item["argv"])
+    ):
+        raise ValueError(
+            "test_format 仅支持 unittest 或 node-tap，不能与 JUnit 同时使用"
+        )
     if {"inputs", "prepare", "verify", "artifact"}.intersection(item):
         inputs = item.get("inputs")
         if (

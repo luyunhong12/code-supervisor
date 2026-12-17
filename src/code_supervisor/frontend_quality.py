@@ -7,6 +7,7 @@ import re
 import shlex
 
 from .checks import finding
+from .frontend import lint_rule
 from .config import inside
 from .process import execute
 from .tasks import CheckError, save, selected_files, snapshot
@@ -98,13 +99,14 @@ def complexity(root, files, options, output):
             errors.append(dict(file=name, reason=record["error"]))
         else:
             for message in record["messages"]:
-                if message.get("fatal") or not message.get("ruleId"):
+                rule = lint_rule(message, "JS-PARSE")
+                if message.get("fatal") or rule == "JS-PARSE":
                     errors.append(dict(file=name, reason=message["message"]))
                 issues.append(
                     finding(
                         name,
                         message.get("line") or 1,
-                        message.get("ruleId") or "JS-PARSE",
+                        rule,
                         message["message"],
                     )
                 )

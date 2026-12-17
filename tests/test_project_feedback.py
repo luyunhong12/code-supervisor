@@ -93,7 +93,13 @@ def test_diagnostic_identity(tmp_path):
         inventory=dict(source_categories={"lib.min.js": "minified"}),
     )
     assert diagnostic_summary(report) == dict(
-        raw=5, unique=4, duplicates=1, by_category={"minified": 4}
+        raw=5,
+        unique=4,
+        duplicates=1,
+        by_category={"minified": 4},
+        project_total=0,
+        project_by_kind={},
+        external_total=4,
     )
     risks = risk_list(report)
     assert len({item["issue_id"] for item in risks}) == 4
@@ -313,3 +319,211 @@ def test_broken_index(tmp_path):
     (tmp_path / ".git").write_text("gitdir: absent")
     with pytest.raises(OSError, match="Git 跟踪清单"):
         discover(tmp_path, dict(source=["."], exclude=[]))
+
+
+def test_project_risk_counts(tmp_path):
+    """第三方目录优先于压缩命名，附录不参与项目计数或改变门禁。
+
+    Args:
+        tmp_path: 模拟源码清单。
+    """
+    from code_supervisor.inventory import source_category
+    from code_supervisor.reporting import project_risk
+
+    paths = [
+        "docker/local/downloads/sentinel-src/java/A.java",
+        "docker/local/downloads/sentinel-src/lib/jquery.min.js",
+        "public/three.min.js",
+        "generated/D.java",
+        "src/downloads/Local.java",
+        "src/app.js",
+        "src/tool.js",
+    ]
+    categories = {path: source_category(path) for path in paths}
+    assert list(categories.values()) == [
+        "third_party",
+        "third_party",
+        "minified",
+        "generated",
+        "project",
+        "project",
+        "project",
+    ]
+    rows = []
+    for name, rule in zip(
+        paths,
+        [
+            "JAVA-EMPTY-CATCH",
+            "jsdoc/foo",
+            "jsdoc/foo",
+            "JAVA-SYNTAX",
+            "JAVA-EMPTY-CATCH",
+            "jsdoc/foo",
+            "ESLINT-CONFIG-WARNING",
+        ],
+    ):
+        rows.append(
+            dict(
+                id="java-static" if name.endswith(".java") else "frontend-docs",
+                status="fail",
+                findings=[dict(file=name, line=1, rule=rule, message="说明")],
+            )
+        )
+    report = dict(results=rows, inventory=dict(source_categories=categories))
+    summary = diagnostic_summary(report)
+    assert (
+        summary["unique"] == 7
+        and summary["project_total"] == 3
+        and summary["external_total"] == 4
+    )
+    assert summary["project_by_kind"] == dict(
+        documentation=1, configuration=1, functional=1
+    )
+    report["risks"] = risk_list(report)
+    assert report["risks"][0]["file"] == "src/downloads/Local.java"
+    assert all(row["category"] != "project" for row in report["risks"][3:])
+    assert project_risk(report)["project_priorities"] == {"P2": 3}
+
+
+def test_catch_context(tmp_path):
+    """覆盖统一抛错、测试断言、拒绝、关闭与回退，并保留无处理异常。
+
+    Args:
+        tmp_path: Java 工程。
+    """
+    (tmp_path / "A.java").write_text("""class A {
+    long parse(String raw) {
+        if(raw!=null) {
+            try {return Long.parseLong(raw);} catch(NumberFormatException ignored) {/* range */}
+        }
+        throw new ServiceException("bad",400);
+    }
+    @Test void expected(){try{run();fail();}catch(Exception expected){}}
+    void denied(){try{run();return;}catch(Exception invalid){} sessions.deny(client);}
+    void closed(){try{run();}catch(Exception e){} try{client.close();}catch(Exception e){log(e);}}
+    int fallback(){try{return read();}catch(Exception e){} return 0;}
+    void bad(){try{run();}catch(Exception ignored){/* expected */} continueWork();}
+    void notTest(){try{run(); fail();}catch(Exception expected){}}
+    void conditional(){try{run();}catch(Exception e){} if(bad) throw new Error();}
+    void loop(){while(ok){try{run();}catch(Exception e){}}throw new Error();}
+}""")
+    result = java_static(tmp_path, {"A.java": "java"}, {"release": 17}, tmp_path)
+    assert result["status"] == "fail"
+    assert [(row["rule"], row["line"]) for row in result["findings"]] == [
+        ("JAVA-EMPTY-CATCH", 12),
+        ("JAVA-EMPTY-CATCH", 13),
+        ("JAVA-EMPTY-CATCH", 14),
+        ("JAVA-EMPTY-CATCH", 15),
+    ]
+    assert [row["rule"] for row in result["exceptions"]] == [
+        "JAVA-CATCH-TRANSLATION",
+        "JAVA-CATCH-ASSERTION",
+        "JAVA-CATCH-REJECTION",
+        "JAVA-CATCH-REJECTION",
+        "JAVA-CATCH-FALLBACK",
+    ]
+    assert all("人工" in row["reason"] for row in result["exceptions"])
+
+
+def test_real_test_commands(tmp_path):
+    """仅选择文档和 CI 声明的可验证命令，浏览器和部署脚本不自动运行。
+
+    Args:
+        tmp_path: JS 回放和 Python 模拟工程。
+    """
+    (tmp_path / "replay").mkdir()
+    (tmp_path / "replay/README.md").write_text(
+        "`node --test replay/a.test.cjs`\n`node replay/browser.test.cjs`\n`node --test ../outside.test.cjs`"
+    )
+    (tmp_path / "replay/a.test.cjs").write_text("require('node:test')('demo',()=>{});")
+    (tmp_path / "replay/browser.test.cjs").write_text("throw Error()")
+    (tmp_path / "simulation/tests").mkdir(parents=True)
+    (tmp_path / "simulation/tests/test_one.py").write_text(
+        "import unittest\nclass T(unittest.TestCase):\n    def test_one(self): pass"
+    )
+    workflows = tmp_path / ".github/workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "ci.yml").write_text(
+        "- run: python -m unittest discover -s simulation/tests -v\n- run: bash deploy.sh"
+    )
+    (tmp_path / "package.json").write_text("{}")
+    (tmp_path / "package-lock.json").write_text("{}")
+    config = tmp_path / "supervisor.toml"
+    config.write_text(draft(tmp_path))
+    cfg = load(tmp_path, config)
+    assert cfg["settings"]["npm-lock"]["paths"] == ["."]
+    assert [row["test_format"] for row in cfg["commands"]] == ["node-tap", "unittest"]
+    assert cfg["required"]["deep"] == cfg["required"]["full"] == ["tests", "tests-2"]
+    assert all(
+        row["status"] == "not-run"
+        for row in command_checks(tmp_path, cfg, "deep", False, tmp_path)
+    )
+    results = command_checks(tmp_path, cfg, "deep", True, tmp_path)
+    assert [(r["status"], r.get("tests")) for r in results] == [
+        ("pass", 1),
+        ("pass", 1),
+    ], results
+
+
+def test_prepare_discovery(tmp_path):
+    """独立构建只提取缓存和准备步骤，不执行外层启动脚本。
+
+    Args:
+        tmp_path: 多模块构建目录。
+    """
+    (tmp_path / "local/app").mkdir(parents=True)
+    (tmp_path / "A.java").touch()
+    (tmp_path / "local/app/pom.xml").write_text(
+        "<project><build><sourceDirectory>../downloads/foo-src/java</sourceDirectory><finalName>foo</finalName></build></project>"
+    )
+    (tmp_path / "local/build.py").write_text("""SOURCE = CACHE / 'archive.zip'
+OUT = CACHE / 'foo-src'
+if '--prepare' in sys.argv:
+    hashlib.sha256(SOURCE.read_bytes())
+    prepare()
+else:
+    verify(sys.argv[1])
+""")
+    (tmp_path / "local/start.sh").write_text(
+        'python3 local/build.py --prepare\npython3 local/build.py "$cache/foo.jar.tmp"\nexec deploy'
+    )
+    config = tomllib.loads(draft(tmp_path))
+    command = config["commands"][0]
+    assert command["prepare"] == ["{python}", "local/build.py", "--prepare"]
+    assert command["verify"] == [
+        "{python}",
+        "local/build.py",
+        "local/app/target/foo.jar",
+    ]
+    assert "local/downloads/archive.zip" in command["inputs"]
+    assert "local/start.sh" not in command["inputs"]
+
+
+def test_test_summary_boundaries(tmp_path):
+    """测试为空、跳过、摘要不一致或日志缺失时不能通过。
+
+    Args:
+        tmp_path: 独立日志目录。
+    """
+    from code_supervisor.process import record_test_summary
+
+    path = tmp_path / "tests.log"
+    tap = "# tests 2\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n"
+    for runner, text, status in [
+        ("node-tap", tap, "pass"),
+        ("node-tap", tap + tap, "error"),
+        ("node-tap", tap.replace("pass 2", "pass 1"), "error"),
+        (
+            "node-tap",
+            tap.replace("pass 2", "pass 1").replace("skipped 0", "skipped 1"),
+            "error",
+        ),
+        ("unittest", "Ran 0 tests in 0.01s\n\nOK", "error"),
+        ("unittest", "Ran 2 tests in 0.01s\n\nOK (skipped=1)", "error"),
+        ("unittest", "Ran 2 tests in 0.01s\n\nFAILED (failures=1)", "fail"),
+        ("unittest", "no summary", "error"),
+    ]:
+        path.write_text(text)
+        row = dict(log=str(path), status="pass")
+        record_test_summary(row, runner)
+        assert row["status"] == status

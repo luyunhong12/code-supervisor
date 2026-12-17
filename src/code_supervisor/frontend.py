@@ -11,6 +11,22 @@ TOOL_ROOT = Path(__file__).resolve().parents[2]
 ESLINT_CONFIGS = ("eslint.config.js", "eslint.config.cjs", "eslint.config.mjs")
 
 
+def lint_rule(message, fallback):
+    """区分 ESLint 自身的配置提示与解析器失败，保留命名规则。
+
+    Args:
+        message: ESLint 返回的单个诊断对象。
+        fallback: 当前适配器的缺省解析错误标识。
+    """
+    if message.get("ruleId"):
+        return message["ruleId"]
+    if not message.get("fatal") and (
+        message.get("severity") == 1 or "noInlineConfig" in message["message"]
+    ):
+        return "ESLINT-CONFIG-WARNING"
+    return fallback
+
+
 def frontend_roots(root, files, docs):
     """按文件就近选择完整依赖，独立文档规则允许复用工具安装。
 
@@ -167,7 +183,7 @@ def eslint_group(root, directory, selected, options, output):
                     finding(
                         name,
                         message.get("line") or 1,
-                        message.get("ruleId") or "ESLINT-PARSE-OR-CONFIG",
+                        lint_rule(message, "ESLINT-PARSE-OR-CONFIG"),
                         message["message"],
                     )
                 )
@@ -270,7 +286,7 @@ def frontend_docs(root, files, options, output):
                         finding(
                             name,
                             message.get("line") or 1,
-                            message.get("ruleId") or "JS-DOC-PARSE",
+                            lint_rule(message, "JS-DOC-PARSE"),
                             message["message"],
                         )
                         | {"column": message.get("column") or 1}

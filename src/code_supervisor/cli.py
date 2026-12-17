@@ -36,7 +36,7 @@ from .checks import black_check, python_docs, ruff_check
 from .config import PROFILE_ORDER, profile_selected, discover, load, inside, walk
 from .cpp import cpp_docs
 from .tasks import snapshot, CheckError
-from .process import execute, junit_result
+from .process import execute, junit_result, record_test_summary
 from .reporting import (
     compare_reports,
     doctor,
@@ -44,6 +44,7 @@ from .reporting import (
     risk_list,
     diagnostic_rows,
     diagnostic_summary,
+    EXTERNAL_CATEGORIES,
     project_risk,
     risk_overview,
     repair_review,
@@ -227,6 +228,8 @@ def run_build(root, item, output):
             result = row
             if collect:
                 junit_result(junit, result)
+            if "test_format" in item:
+                record_test_summary(result, item["test_format"])
         stages.append(dict(row, stage=stage))
         if row["status"] != "pass":
             return dict(row, stages=stages) if "inputs" in item else row
@@ -319,13 +322,18 @@ def write_report(output, report):
         "通过仅指本次已执行的规则子集，不是完整 Google/Doxygen 或业务正确性认证。",
         "",
     ]
-    lines.append(
-        f"原始诊断 {summary['raw']} 条，跨检查合并 {summary['duplicates']} 条，独立问题 {summary['unique']} 条"
+    kinds = summary["project_by_kind"]
+    lines.extend(
+        [
+            f"项目问题 {summary['project_total']} 条（含未归类诊断），功能与质量 {kinds.get('functional',0)} 条，文档规范 {kinds.get('documentation',0)} 条，配置警告 {kinds.get('configuration',0)} 条",
+            f"第三方、压缩和生成代码另计 {summary['external_total']} 条，所有诊断保留原门禁判定。",
+            f"全量原始诊断 {summary['raw']} 条，跨检查合并 {summary['duplicates']} 条，全量去重 {summary['unique']} 条",
+        ]
     )
     categories = report.get("inventory", {}).get("source_categories", {})
     for key, label in (
         ("project", "项目源码"),
-        ("third_party", "第三方路径"),
+        ("third_party", "第三方源码"),
         ("minified", "压缩文件"),
         ("generated", "生成文件"),
     ):
@@ -345,7 +353,20 @@ def write_report(output, report):
         lines.append(
             "风险处理顺序（P0 补齐证据，P1 优先排查，P2 常规修复，P3 人工复核）"
         )
+        previous = None
         for risk in report["risks"]:
+            section = (
+                "第三方、压缩及生成代码附录"
+                if risk.get("category") in EXTERNAL_CATEGORIES
+                else (
+                    "文档规范与配置警告"
+                    if risk.get("kind") in {"documentation", "configuration"}
+                    else "检查执行、功能风险与人工复核"
+                )
+            )
+            if previous != section:
+                lines.append(section)
+                previous = section
             location = f"{risk['file']}:{risk['line']}" if risk.get("file") else ""
             lines.append(
                 f"  {risk['priority']} {','.join(risk.get('sources', [risk['check']]))} {location} [{risk['rule']}] {risk['message']}"
@@ -612,6 +633,10 @@ def check(args):
     report["module_plan"] = module_plan(report)
     print("\n".join(summary_lines(report)))
     write_report(output, report)
+    totals = report["diagnostic_summary"]
+    print(
+        f"项目问题 {totals['project_total']} 条，第三方、压缩和生成代码另计 {totals['external_total']} 条。下列各检查保留合并前诊断。"
+    )
     for result in results:
         print(
             f"{result['id']}: {LABELS[result['status']]} ({len(result.get('findings', []))} 条诊断)"

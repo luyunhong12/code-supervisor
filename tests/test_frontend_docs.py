@@ -318,3 +318,22 @@ Number.isInteger(identity(42));
     assert [(r["line"], r["rule"]) for r in row["exceptions"]] == [
         (5, "JS-INTEGER-PRECISION")
     ]
+
+
+def test_inline_warning_and_parse_failure(project):
+    """禁用注释失效是配置警告，语法错误仍阻止完整分析。
+
+    Args:
+        project: 带真实 ESLint 依赖的项目。
+    """
+    (project / "a.js").write_text(
+        "// eslint-disable-next-line no-alert\nalert('test');"
+    )
+    result = frontend_docs(project, {"a.js": "javascript"}, {}, project)
+    assert result["status"] == "fail" and result["unparsed"] == []
+    rules = {r["rule"] for r in result["findings"]}
+    assert "ESLINT-CONFIG-WARNING" in rules and "JS-DOC-PARSE" not in rules
+    (project / "a.js").write_text("function bad( {")
+    result = frontend_docs(project, {"a.js": "javascript"}, {}, project)
+    assert result["status"] == "error" and result["unparsed"]
+    assert result["findings"][0]["rule"] == "JS-DOC-PARSE"

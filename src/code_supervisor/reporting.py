@@ -487,6 +487,30 @@ def diagnostic_rows(report):
     return rows
 
 
+EXTERNAL_CATEGORIES = {"third_party", "minified", "generated"}
+
+
+def finding_kind(check, rule):
+    """按证据类型分组，文档规则不与功能风险混排。
+
+    Args:
+        check: 检查器名称。
+        rule: 具体诊断规则。
+    """
+    if rule == "ESLINT-CONFIG-WARNING":
+        return "configuration"
+    if rule.endswith("-PARSE") or rule == "JS-INTEGER-PRECISION":
+        return "functional"
+    if check in {
+        "parameter-docs",
+        "frontend-docs",
+        "cpp-docs",
+        "python-docs",
+    } or rule.startswith("JAVA-DOC-"):
+        return "documentation"
+    return "functional"
+
+
 def diagnostic_summary(report):
     """按源码类别汇总去重后的诊断，不改变门禁结果。
 
@@ -495,16 +519,22 @@ def diagnostic_summary(report):
     """
     categories = report.get("inventory", {}).get("source_categories", {})
     raw = sum(len(row.get("findings", [])) for row in report["results"])
-    counts = Counter(
-        categories.get(issue["file"], "other")
-        for row in diagnostic_rows(report)
-        for issue in row.get("findings", [])
-    )
+    counts = Counter()
+    kinds = Counter()
+    for row in diagnostic_rows(report):
+        for issue in row.get("findings", []):
+            category = categories.get(issue["file"], "other")
+            counts[category] += 1
+            if category not in EXTERNAL_CATEGORIES:
+                kinds[finding_kind(row["id"], issue["rule"])] += 1
     return dict(
         raw=raw,
         unique=counts.total(),
         duplicates=raw - counts.total(),
         by_category=dict(counts),
+        project_total=kinds.total(),
+        project_by_kind=dict(kinds),
+        external_total=counts.total() - kinds.total(),
     )
 
 
@@ -561,6 +591,7 @@ def risk_list(report):
             risks.append(
                 dict(
                     priority=priority,
+                    kind=finding_kind(name, item["rule"]),
                     check=name,
                     rule=item["rule"],
                     file=item["file"],
@@ -582,6 +613,8 @@ def risk_list(report):
         risks.append(
             dict(
                 priority="P3",
+                category=categories.get(item.get("file"), "other"),
+                kind="review",
                 check=item["check"],
                 rule=item.get("rule", "MANUAL"),
                 file=item.get("file", ""),
@@ -599,8 +632,9 @@ def risk_order(item):
         item: 一条风险记录，执行错误可能缺少源码位置。
     """
     return (
+        item.get("category") in EXTERNAL_CATEGORIES,
+        item.get("kind") in {"documentation", "configuration"},
         item["priority"],
-        item.get("category") in {"generated", "third_party", "minified"},
         item["check"],
         item.get("file") or "",
         item.get("line") or 0,
@@ -645,6 +679,13 @@ def project_risk(report):
         checks=groups,
         accepted_failures=exceptions,
         priorities=dict(Counter(item["priority"] for item in report["risks"])),
+        project_priorities=dict(
+            Counter(
+                item["priority"]
+                for item in report["risks"]
+                if item.get("category") not in EXTERNAL_CATEGORIES
+            )
+        ),
         candidates=sorted(
             name
             for name, state in info.get("states", {}).items()
@@ -682,9 +723,9 @@ def risk_overview(report):
         )
     if risk["accepted_failures"]:
         lines.append("其中门禁例外已接受  " + ", ".join(risk["accepted_failures"]))
-    counts = risk["priorities"]
+    counts = risk.get("project_priorities", risk["priorities"])
     lines.append(
-        "风险条数  "
+        "项目风险条数（含文档与人工复核）  "
         + "  ".join(
             f"{level} {counts.get(level,0)}" for level in ("P0", "P1", "P2", "P3")
         )
@@ -739,7 +780,8 @@ def repair_review(before, after, changes):
             reasons.append("缺少工程清单或检查完整性证据")
             break
     previous_risk = project_risk(dict(before, risks=risk_list(before)))
-    remaining = sum(len(row.get("findings", [])) for row in diagnostic_rows(after))
+    totals = diagnostic_summary(after)
+    remaining = totals["unique"]
     if reasons:
         verdict = "证据不足"
     elif (
@@ -754,6 +796,8 @@ def repair_review(before, after, changes):
         verdict=verdict,
         reasons=reasons,
         remaining=remaining,
+        project_remaining=totals["project_total"],
+        external_remaining=totals["external_total"],
         risk=risk,
         before_risk=previous_risk,
         verified_resolved=0 if reasons else len(changes["resolved"]),
@@ -776,13 +820,13 @@ def repair_text(before, after, changes):
         f"项目 {after.get('root','未知')}",
         f"模式 {before.get('profile')} → {after.get('profile')}",
         f"结论 {review['verdict']}",
-        f"已验证消失 {review['verified_resolved']}，新增 {len(changes['added'])}，待验证 {review['pending']}，当前诊断 {review['remaining']}",
+        f"已验证消失 {review['verified_resolved']}，新增 {len(changes['added'])}，待验证 {review['pending']}，当前诊断 {review['remaining']}（项目 {review['project_remaining']}，外部及生成 {review['external_remaining']}）",
         *review["reasons"],
     ]
     for level in ("P0", "P1", "P2", "P3"):
         prior = review["before_risk"]["priorities"].get(level, 0)
         latest = review["risk"]["priorities"].get(level, 0)
-        lines.append(f"{level} 风险条数 {prior} → {latest}")
+        lines.append(f"{level} 全量风险条数 {prior} → {latest}")
     for item in changes["statuses"]:
         lines.append(f"检查变化 {item['id']}  {item['before']} → {item['after']}")
     for key, label in (

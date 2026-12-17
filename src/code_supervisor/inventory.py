@@ -118,12 +118,25 @@ def source_category(name):
         name: 工程相对路径。
     """
     *parents, filename = name.lower().split("/")
-    if ".min." in filename:
-        return "minified"
     if set(parents).intersection(
-        {"third_party", "third-party", "external", "vendor", "vendors"}
+        {
+            "third_party",
+            "third-party",
+            "thirdparty",
+            "external",
+            "vendor",
+            "vendors",
+            "vendored",
+            "_deps",
+        }
+    ) or any(
+        directory in {"downloads", "download", "deps", "dependencies"}
+        and child.endswith(("-src", "-source", "-sources"))
+        for directory, child in zip(parents, parents[1:])
     ):
         return "third_party"
+    if ".min." in filename or filename.endswith(("-min.js", "-min.mjs")):
+        return "minified"
     if (
         set(parents).intersection({"generated", "generated-sources", "__generated__"})
         or ".generated." in filename
@@ -469,6 +482,26 @@ def completeness(cfg, report):
                 continue
             state = "not-configured"
         gaps[label] = dict(check=name, option=option, status=state)
+    capabilities = (
+        "business-contracts",
+        "acceptance",
+        "java-http",
+        "java-schema",
+        "java-messages",
+        "java-coverage",
+        "java-mutation",
+        "js-coverage",
+        "js-mutation",
+        "mutator",
+        "cpp-coverage",
+        "cpp-mutation",
+        "npm-lock",
+    )
+    evidence = {
+        name: states[name]
+        for name in capabilities
+        if states.get(name, "not-applicable") != "not-applicable"
+    }
     counts = Counter(states.values())
     completed = sum(states.get(name) in {"pass", "fail"} for name in configured)
     selected = len(report.get("files", {}))
@@ -489,6 +522,7 @@ def completeness(cfg, report):
         states=dict(sorted(states.items())),
         manual_review=manual,
         runtime_gaps=gaps,
+        business_evidence=evidence,
         recommendations=recommendations(report, states, configured),
     )
 
@@ -580,6 +614,14 @@ def summary_lines(report):
         lines.append(
             f"建议核对 {item['check']} ({mode})  {item['reason']}，{item['action']}"
         )
+    gaps = [
+        f"{name} ({state})"
+        for name, state in info.get("business_evidence", {}).items()
+        if state not in {"pass", "fail"}
+    ]
+    if gaps:
+        lines.append("业务契约、依赖和测试证据缺口 " + "、".join(gaps))
+        lines.append("未发现 P0、P1 不能证明业务没有严重缺陷。请按项目适用性补充检查。")
     for label, item in info.get("runtime_gaps", {}).items():
         target = item["check"]
         if item["option"]:

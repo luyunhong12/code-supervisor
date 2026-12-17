@@ -145,10 +145,72 @@ class JavaAudit extends TreePathScanner<Void, Void> {
         return super.visitEnhancedForLoop(loop, unused);
     }
 
+    /** 仅沿顺序语句和 if 分支退出路径查找后继，不跨循环、返回或方法边界。 */
+    private StatementTree successor(TreePath path) {
+        while (path.getParentPath() != null) {
+            Tree current = path.getLeaf();
+            path = path.getParentPath();
+            if (path.getLeaf() instanceof BlockTree block) {
+                var statements = block.getStatements();
+                int index = statements.indexOf(current);
+                if (index < 0) return null;
+                if (index + 1 < statements.size()) return statements.get(index + 1);
+            } else if (!(path.getLeaf() instanceof IfTree)) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private String invocation(StatementTree statement) {
+        if (statement instanceof ExpressionStatementTree expr
+                && expr.getExpression() instanceof MethodInvocationTree call) {
+            return call.getMethodSelect().toString();
+        }
+        return "";
+    }
+
+    private boolean expectedFailure(TryTree attempt) {
+        var body = attempt.getBlock().getStatements();
+        if (body.size() < 2) return false;
+        String call = invocation(body.get(body.size() - 1));
+        if (!Set.of("fail", "Assert.fail", "Assertions.fail", "org.junit.Assert.fail",
+                "org.junit.jupiter.api.Assertions.fail").contains(call)) return false;
+        for (var path = getCurrentPath(); path != null; path = path.getParentPath()) {
+            if (path.getLeaf() instanceof MethodTree method) {
+                return method.getModifiers().getAnnotations().stream().anyMatch(annotation -> {
+                    String type = annotation.getAnnotationType().toString();
+                    return type.equals("Test") || type.endsWith(".Test") || type.endsWith("ParameterizedTest");
+                });
+            }
+        }
+        return false;
+    }
+
+    private String catchRule(CatchTree node) {
+        TreePath parent = getCurrentPath().getParentPath();
+        if (!(parent.getLeaf() instanceof TryTree attempt)) return "JAVA-EMPTY-CATCH";
+        if (expectedFailure(attempt)) return "JAVA-CATCH-ASSERTION";
+        if (attempt.getFinallyBlock() != null && !attempt.getFinallyBlock().getStatements().isEmpty())
+            return "JAVA-EMPTY-CATCH";
+        StatementTree next = successor(parent);
+        if (next instanceof ThrowTree) return "JAVA-CATCH-TRANSLATION";
+        if (next instanceof TryTree nested && !nested.getBlock().getStatements().isEmpty())
+            next = nested.getBlock().getStatements().get(0);
+        String action = invocation(next);
+        if (action.matches("(?:.*[.])?(?:deny|reject|close|disconnect)"))
+            return "JAVA-CATCH-REJECTION";
+        var body = attempt.getBlock().getStatements();
+        if (!body.isEmpty() && body.get(body.size() - 1) instanceof ReturnTree
+                && next instanceof ReturnTree fallback && fallback.getExpression() instanceof LiteralTree)
+            return "JAVA-CATCH-FALLBACK";
+        return "JAVA-EMPTY-CATCH";
+    }
+
     @Override
     public Void visitCatch(CatchTree node, Void unused) {
         if (node.getBlock().getStatements().isEmpty()) {
-            issue(node, "JAVA-EMPTY-CATCH");
+            issue(node, catchRule(node));
         }
         return super.visitCatch(node, unused);
     }

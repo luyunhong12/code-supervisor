@@ -9,6 +9,17 @@
 
 默认的 doctor 只检查可发现性。Python 和 C++ 的 `--verify` 还会执行外部程序的版本查询，因此只应使用可信 PATH。Python 包显示安装版本。工具搜索顺序为当前解释器目录、仓库 .tools、PATH。PATH 中常见的外部虚拟环境路径会有警告。安装和更新仍通过 `bash scripts/bootstrap.sh` 完成。运行依赖系统提供的 venv、编译器和 Node 等基础工具。
 
+## 分开运行开发版和固定扫描版
+
+在另一个目录独立安装同版本的工具和依赖，包括 `.venv`、`.tools`、`node_modules`。两份安装不能共用这三个目录。开发时使用当前目录的 `.venv/bin/supervisor`。在开发目录完成本仓库的 full 检查后，可用该次成功的 report.json 固定扫描源码。
+
+```bash
+bash scripts/pin_scanner.sh ../code-supervisor-stable "$report"
+JAVA_HOME=/path/to/jdk17 ../code-supervisor-stable/.generated/scanners/supervisor-stable check ../my_project --profile quick
+```
+
+脚本比对本机报告的配置与检查器文件哈希，在扫描安装中创建独立版本，再原子切换 `current`。已启动的进程继续使用原目录。旧版仍在使用时不要清理该目录或更新扫描安装中的共享依赖。只使用可信的本机报告。固定版本不代表已完成 CI 或发布验收。
+
 ## 读报告
 
 分项开发进度及未完成工作见[原始建议对照表](development-progress.md)。
@@ -30,11 +41,21 @@
 
 `diagnostic_summary` 记录原始诊断量、合并数及独立诊断量。前端文档和参数文档的相同诊断按路径、行列、规则、消息、严重度、例外状态及出现序号配对。风险记录中的 `issue_id` 和 `sources` 供定位及追溯，原始分项仍保留各自的诊断和门禁状态。路径及文件名只提供分类线索，`inventory.source_categories` 中的 project 表示未匹配压缩、第三方或生成标记，不能证明源码归属。
 
-前端文档检查按文件就近寻找完整依赖。有前端包清单时，也会尝试使用工具目录已安装的依赖。`manifest.json` 的 `dependencyRoots` 记录选择结果。独立 ESLint 按配置所在目录分组执行，仍需提供可用的项目配置。检查不会下载依赖。
+默认先看 `diagnostic_summary.project_total` 和 `project_by_kind`。未能匹配具体源码的诊断也保留在项目侧。明确的第三方目录及 `downloads/*-src` 等上游源码目录优先按第三方统计，其中的压缩资源不重复计数。其他压缩文件和生成文件分别列出。三类附录合计为 `external_total`，全量去重数为 `unique`。项目优先级分布见 `project_risk.project_priorities`。功能风险、人工复核、文档与配置警告分组展示，原始失败仍会影响退出码。
+
+前端文档检查按文件就近寻找完整依赖。有前端包清单时，也会尝试使用工具目录已安装的依赖。`manifest.json` 的 `dependencyRoots` 记录选择结果。独立 ESLint 按配置所在目录分组执行，仍需提供可用的项目配置。检查不会下载依赖。ESLint 的无规则配置警告使用 `ESLINT-CONFIG-WARNING`。禁用内联配置仍然生效，真实语法错误仍记入未解析清单。
 
 自动生成的 Maven 命令可通过 `java_source` 指明需要预先准备的 Java 源码目录。工具识别 POM 中显式配置的工程内路径，并为声明了生成阶段的插件保留 Maven 生命周期。缺少前置源码时返回执行错误，提示检查候选脚本。候选路径不代表脚本经过审核，下载、校验和转换仍由项目定义。运行项目前应审阅生成的配置。
 
 Java 数组赋值方向、增强 for 循环首项返回类型判断和 JavaScript 浮点转换后的整数校验会产生人工复核提示。请根据接口约定核对混合类型集合、空集合及临界小数等输入。例如 `Number("9007199254740990.1")` 会丢失小数，即使通过安全整数检查也不能证明原始输入是整数。
+
+Java 检查会把测试断言、后续统一抛错、拒绝或关闭调用、返回默认字面量的空 catch 列为人工复核，保留行号和处理依据。判断依据来自直接控制流，不根据变量名或注释放行。无法识别后续处理时继续报告 `JAVA-EMPTY-CATCH`。
+
+### 自动识别测试
+
+`init --detect` 和 `check --auto` 会核对 README 中反引号包围的命令及 GitHub Actions 的单行 run，支持带具体文件的 `node --test` 和带目录的 `python -m unittest discover -s`。识别的入口逐项进入 full 和 deep 的必需项。Node 以 TAP 输出，Python 使用 unittest 摘要。空跑、跳过、摘要缺失或数量不一致均不能通过。未匹配到的浏览器测试、外部服务及特定业务场景应单独配置。检测到 npm 清单和锁文件时会加入离线核对。
+
+查看 `completeness.business_evidence` 了解契约、依赖、覆盖率与变异检查状态。候选检查需要项目提供真实输入与判据。没有 P0 或 P1 不能证明业务没有严重缺陷。
 
 ### 多阶段构建
 
@@ -53,6 +74,8 @@ verify = ["{python}", "scripts/verify.py", "target/app.jar"]
 timeout = 180
 finding_codes = []
 ```
+
+独立 Maven 工程需要 `downloads/*-src/java` 时，若 POM 指定成品名、本地 Python 脚本声明缓存和校验步骤，且调用脚本明确包含准备与验包命令，草稿会写出对应步骤。存在歧义则保留建议。使用前先核对脚本与缓存，工具不会自动调用外层部署脚本。
 
 准备后检查源码目录。构建前拒绝已有产物，构建后要求产物为非空文件，验包前后的 SHA-256 必须一致。具体的来源校验、转换和内容检查由项目脚本实现。
 
