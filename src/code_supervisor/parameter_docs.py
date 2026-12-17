@@ -147,6 +147,25 @@ def cpp_parameters(source, path="input.cpp"):
         params = function.child_by_field_name("parameters")
         if params is None:
             continue
+        # 仅将命名空间或文件作用域内的双标识符定义视为测试宏。
+        name = function.child_by_field_name("declarator")
+        arguments = [part for part in params.named_children if part.type != "comment"]
+        if (
+            node.type == "function_definition"
+            and node.parent.type in {"translation_unit", "declaration_list"}
+            and node.child_by_field_name("type") is None
+            and name
+            and name.text
+            in {b"TEST", b"TEST_F", b"TEST_P", b"TYPED_TEST", b"TYPED_TEST_P"}
+            and len(arguments) == 2
+            and all(re.fullmatch(rb"\w+", arg.text) for arg in arguments)
+        ):
+            continue
+        deleted = any(
+            child.type == "delete_method_clause" for child in node.named_children
+        ) or re.fullmatch(
+            rb"\s*=\s*delete\s*;", source[function.end_byte : node.end_byte]
+        )
         entries = doxygen_arguments(preceding(node, source))
         for param in params.named_children:
             if param.type not in {
@@ -162,7 +181,7 @@ def cpp_parameters(source, path="input.cpp"):
                 else None
             )
             if identifier is None:
-                if param.text.strip() != b"void":
+                if not deleted and param.text.strip() != b"void":
                     exceptions.append(
                         dict(
                             line=param.start_point.row + 1,

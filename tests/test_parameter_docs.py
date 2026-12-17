@@ -222,3 +222,41 @@ def test_doxygen_uses_same_extension_parser(tmp_path):
     assert result["findings"][0]["rule"] == "CPP-DOC"
     source.write_text(source.read_text() + "UNKNOWN_REGISTRATION(Demo)\n")
     assert cpp_docs(tmp_path, [source.name])["status"] == "error"
+
+
+def test_cpp_test_macros_and_deleted_methods():
+    """宏参数和删除声明不产生未命名提示，普通接口仍受检查。"""
+    source = b"".join(
+        macro + b"(Suite, Case) {}\n"
+        for macro in (b"TEST", b"TEST_F", b"TEST_P", b"TYPED_TEST", b"TYPED_TEST_P")
+    )
+    rows, manual, complete = cpp_parameters(source + b"""
+class X { X(const X&) = delete; X& operator=(const X&) = delete; };
+void TEST(int, int named) {}
+OTHER(Suite, Case) {}
+void helper(int);
+""")
+    assert complete
+    assert [row["parameter"] for row in rows] == ["named"]
+    assert [row["parameter"] for row in manual] == ["int", "Suite", "Case", "int"]
+
+
+def test_commented_macros_and_constructors():
+    """宏内注释不影响识别，类内同名构造函数仍需检查。"""
+    rows, manual, complete = cpp_parameters(b"""
+namespace cases { TEST(A, /* detail */ B) {} }
+class TEST { public: TEST(int, int) {} };
+""")
+    assert complete and not rows
+    assert [item["parameter"] for item in manual] == ["int", "int"]
+
+
+def test_deleted_free_function():
+    """保留删除函数的具名形参和相邻声明，其他语法错误不能被遮盖。"""
+    source = b"namespace N { void f(int, int n) =\n delete; void g(int); }"
+    rows, manual, complete = cpp_parameters(source)
+    assert complete
+    assert [item["parameter"] for item in rows] == ["n"]
+    assert [item["line"] for item in manual] == [2]
+    assert not cpp_parameters(source + b"void bad(;")[2]
+    assert not cpp_parameters(b"int x = delete;")[2]

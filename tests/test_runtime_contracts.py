@@ -878,3 +878,100 @@ def test_runtime_edges_across_scenarios(project):
     (edge,) = result["runtime_edges"]
     assert edge["source"] == "src/main.mjs" and edge["target"] == "src/plugin.mjs"
     assert edge["allowed"] and edge["scenarios"] == ["load-plugin", "repeat"]
+
+
+@pytest.mark.parametrize(
+    "observed,expected",
+    [
+        (["idle", "running", "done"], True),
+        (["idle", "running", "running", "done"], True),
+        (["idle", "done"], False),
+        (["idle", "running"], False),
+        (["running", "done"], False),
+        (["idle", "running", "done", "running", "done"], False),
+        ([], False),
+        (None, False),
+    ],
+)
+def test_transition_evidence(business, observed, expected):
+    """状态序列必须覆盖起点、允许边和终点，拒绝跳步和终态回退。
+
+    Args:
+        business: 独立业务工程。
+        observed: 运行时状态序列。
+        expected: 是否符合业务契约。
+    """
+    states = dict(
+        initial="idle",
+        terminal=["done"],
+        allowed=[["idle", "running"], ["running", "running"], ["running", "done"]],
+    )
+    file = business / "contract.json"
+    policy = json.loads(file.read_text())
+    policy["cases"][0].update(
+        input=observed,
+        assertions=[dict(path="/stock", operator="transitions", expected=states)],
+    )
+    file.write_text(json.dumps(policy))
+    row = runtime.business_contracts(
+        business, {"runner.py": "python"}, business_options(), business / "out"
+    )
+    assert row["status"] == ("pass" if expected else "fail")
+
+
+@pytest.mark.parametrize(
+    "original,actual,result",
+    [
+        ("9007199254740993", 9007199254740992, "fail"),
+        ("9007199254740993", 9007199254740993, "pass"),
+        ("1.23e2", 123, "pass"),
+        ("1", True, "fail"),
+        ("9007199254740990.1", 9007199254740990, "invalid"),
+        ("1e-5000", 0, "invalid"),
+    ],
+)
+def test_exact_integer_contract(business, original, actual, result):
+    """十进制原文不能先经过双精度转换，非整数契约在运行前拒绝。
+
+    Args:
+        business: 业务工程。
+        original: 原文。
+        actual: 观测整数。
+        result: 预期检查结果。
+    """
+    file = business / "contract.json"
+    policy = json.loads(file.read_text())
+    policy["cases"][0].update(
+        input=actual,
+        assertions=[dict(path="/stock", operator="exact_integer", expected=original)],
+    )
+    file.write_text(json.dumps(policy))
+    args = (business, {"runner.py": "python"}, business_options(), business / "out")
+    if result == "invalid":
+        with pytest.raises(CheckError):
+            runtime.business_contracts(*args)
+        assert not list((business / "out").iterdir())
+    else:
+        assert runtime.business_contracts(*args)["status"] == result
+
+
+@pytest.mark.parametrize(
+    "edges",
+    [
+        [["idle", "done"], ["done", "idle"]],
+        [["idle", "done"], ["idle", "done"]],
+        [["idle", "idle"]],
+        [["idle", "done"], ["missing", "idle"]],
+        [["idle", "done", "extra"]],
+    ],
+)
+def test_invalid_transition_policy(edges):
+    """拒绝终态出边、重复边、不可达状态和畸形边。
+
+    Args:
+        edges: 待验证的允许转换表。
+    """
+    with pytest.raises(CheckError):
+        runtime.validate_transitions(
+            dict(initial="idle", terminal=["done"], allowed=edges)
+        )

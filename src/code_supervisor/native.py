@@ -665,15 +665,16 @@ def line_coverage(rows):
                 if type(number) is not int or number < 1 or number in seen:
                     raise CheckError("gcovr 行号无效或重复")
                 seen.add(number)
+            hits = line.get("count", 0)
             counts = [
-                line.get("count", 0),
+                hits,
                 *(b.get("count") for b in line.get("branches", [])),
             ]
             if any(type(count) is not int or count < 0 for count in counts):
                 raise CheckError("gcovr 行或分支计数缺失或无效")
             if not line.get("gcovr/noncode", False):
                 total += 1
-                covered += line.get("count", 0) > 0
+                covered += hits > 0
     if not total:
         raise CheckError("覆盖率可执行行数为0")
     return 100 * covered / total

@@ -226,6 +226,55 @@ def ros_packages(root, files, options, output):
     )
 
 
+def scalar_type(name):
+    """映射可以确定的 C++ 标量类型。
+
+    Args:
+        name: 类型拼写。
+    """
+    if re.fullmatch(
+        r"(?:signed |unsigned )?(?:short|int|long|long long)|(?:std::)?u?int(?:8|16|32|64)_t",
+        name,
+    ):
+        return int
+    return {"bool": bool, "float": float, "double": float, "std::string": str}.get(name)
+
+
+def local_type(call, name):
+    """仅追踪同一语句块内在调用前声明的简单变量。
+
+    Args:
+        call: 声明参数的调用节点。
+        name: 默认值标识符。
+    """
+    if not re.fullmatch(r"\w+", name):
+        return None
+    statement = call
+    while statement.parent and statement.parent.type != "compound_statement":
+        if statement.parent.type in {
+            "lambda_expression",
+            "if_statement",
+            "for_statement",
+            "while_statement",
+            "for_range_loop",
+        }:
+            return None
+        statement = statement.parent
+    if not statement.parent:
+        return None
+    previous = statement.prev_named_sibling
+    while previous:
+        if previous.type == "declaration":
+            for item in previous.children_by_field_name("declarator"):
+                if item.type == "init_declarator":
+                    item = item.child_by_field_name("declarator")
+                if item.text.decode() == name:
+                    kind = previous.child_by_field_name("type")
+                    return scalar_type(kind.text.decode()) if kind else None
+        previous = previous.prev_named_sibling
+    return None
+
+
 def declarations(path, function, uses):
     """读取 Python 和 C++ 语法树里的参数调用，动态参数交由人工确认。
 
@@ -306,6 +355,15 @@ def declarations(path, function, uses):
             value = ast.literal_eval(default)
         else:
             value = None
+        # 仅知道类型时传递类型对象，避免虚构默认值和覆盖记录。
+        if "<" in target:
+            # 嵌套模板和未知别名不能回退到实参的标量类型。
+            template = re.fullmatch(r"[^<>]+<\s*([^<>]+?)\s*>", target)
+            expected = scalar_type(template[1]) if template else None
+            if type(value) is not expected:
+                value = expected
+        elif value is None:
+            value = local_type(call, default)
         yield call.start_point.row + 1, key, value
 
 
@@ -376,7 +434,7 @@ def ros_parameters(root, files, options, output):
         issues.append(
             finding(config, 1, "ROS-MISSING-PARAMETER", f"参数文件未显式设置 {key}")
         )
-    uses, overrides = {}, []
+    uses, overrides, inferred = {}, [], {}
     dynamic = False
     for line, name, default in declarations(
         inside(root, source), options.get("function", "declare_parameter"), uses
@@ -390,16 +448,20 @@ def ros_parameters(root, files, options, output):
                 finding(source, line, "ROS-DUPLICATE", f"重复参数声明 {name}")
             )
         declared[name] = line
+        if isinstance(default, type):
+            inferred[name] = default.__name__
         if name in params:
             if default is None:
                 manual.append(
                     dict(file=source, line=line, reason=f"{name} 类型需人工确认")
                 )
-            elif type(params[name]) is not type(default):
+            elif type(params[name]) is not (
+                default if isinstance(default, type) else type(default)
+            ):
                 issues.append(
                     finding(source, line, "ROS-TYPE", f"{name} 配置与默认值类型不同")
                 )
-            elif params[name] != default:
+            elif name not in inferred and params[name] != default:
                 overrides.append(name)
     unused = sorted(declared.keys() - uses.keys())
     for key in unused:
@@ -435,6 +497,7 @@ def ros_parameters(root, files, options, output):
             usage_lines=uses,
             without_usage=unused,
             overridden_defaults=sorted(overrides),
+            inferred_types=inferred,
             unmatched=unknown,
             defaults_only=sorted(declared.keys() - params.keys()),
         ),

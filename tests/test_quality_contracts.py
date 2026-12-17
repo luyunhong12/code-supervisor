@@ -278,6 +278,11 @@ def test_mutation_order_preserves_collection(monkeypatch):
     monkeypatch.setenv("SUPERVISOR_MUTATION_FILE", "src/code_supervisor/quality.py")
     hook(items)
     assert items == [original[1], original[2], original[3], original[0]]
+    script = SimpleNamespace(module=unrelated, path=Path("test_endurance.py"))
+    items.append(script)
+    monkeypatch.setenv("SUPERVISOR_MUTATION_FILE", "scripts/endurance.py")
+    hook(items)
+    assert items == [script, original[1], original[2], original[3], original[0]]
 
 
 def test_parser_cache_in_isolated_checkout(tmp_path, monkeypatch):

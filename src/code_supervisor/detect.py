@@ -1,6 +1,7 @@
 """识别工程结构并生成可审阅的配置草稿。"""
 
 import re
+from pathlib import Path
 from xml.etree import ElementTree
 import tomlkit
 from .config import walk, source_language
@@ -129,6 +130,15 @@ def add_java_settings(root, doc):
     required = ["java-static"]
     commands = java_builds(root)
     if commands:
+        for command in commands:
+            if source := command.get("java_source"):
+                scripts = list(build_hints(root, source))
+                hint = "、".join(scripts) or "未找到直接引用该路径的脚本"
+                doc.add(
+                    tomlkit.comment(
+                        f"构建前核对 {source} 的下载、校验与生成步骤。候选脚本 {hint}"
+                    )
+                )
         doc["commands"] = commands
         required.extend(item["id"] for item in commands)
     else:
@@ -136,6 +146,113 @@ def add_java_settings(root, doc):
     for profile in ("full", "deep"):
         doc["required"].setdefault(profile, []).extend(required)
     doc["required"]["quick"] = ["java-static"]
+
+
+def maven_input(root, pom):
+    """查找显式源目录，保留 Maven 自身生成源码的生命周期。
+
+    Args:
+        root: 项目根目录。
+        pom: 独立 Maven 入口。
+    """
+    try:
+        tree = ElementTree.parse(root / pom)
+    except ElementTree.ParseError:
+        return None
+    source = tree.findtext("./{*}build/{*}sourceDirectory", "").strip()
+    properties = {
+        entry.tag.split("}")[-1]: (entry.text or "").strip()
+        for entry in tree.findall("./{*}properties/*")
+    }
+
+    def replace_property(match):
+        """保留未定义的 Maven 属性。
+
+        Args:
+            match: 源码路径中的属性引用。
+        """
+        value = properties.get(match[1], match[0])
+        return value if len(value) <= 4096 else match[0]
+
+    for _ in range(min(len(properties), 32)):
+        if len(source) > 4096:
+            return None
+        expanded = re.sub(r"\$\{([^{}]+)\}", replace_property, source)
+        if expanded == source or len(expanded) > 4096:
+            break
+        source = expanded
+    if not source or any(
+        (phase.text or "").strip()
+        in {"initialize", "generate-sources", "process-sources"}
+        for phase in tree.findall(
+            "./{*}build/{*}plugins/{*}plugin/{*}executions/{*}execution/{*}phase"
+        )
+    ):
+        return None
+    relative = source.removeprefix("${project.basedir}/").removeprefix("${basedir}/")
+    if "${" in relative:
+        return None
+    directory = (root / pom.parent / relative).resolve()
+    if directory.is_relative_to(root.resolve()):
+        return directory.relative_to(root.resolve()).as_posix()
+    return None
+
+
+def preparation_scripts(root, source):
+    """查找引用生成目录的工程脚本，只提供线索，不执行。
+
+    Args:
+        root: 项目目录。
+        source: 自定义源码目录。
+    """
+    parts = Path(source).parts
+    tokens = [
+        part
+        for part in parts[-3:]
+        if len(part) > 4 and part not in {"downloads", "generated", "sources"}
+    ]
+    scripts = {}
+    for path in walk(root):
+        if path.suffix in {".sh", ".py", ".ps1"}:
+            scripts[path.relative_to(root).as_posix()] = path.read_text(
+                errors="replace"
+            )
+    direct = {
+        name for name, text in scripts.items() if any(token in text for token in tokens)
+    }
+    callers = {
+        name
+        for name, text in scripts.items()
+        if any(script in text for script in direct)
+    }
+    return sorted(direct | callers)
+
+
+def build_hints(root, source):
+    """仅摘录阶段名称和行号，不把未审阅的脚本或凭据写入可执行命令。
+
+    Args:
+        root: 工程根目录。
+        source: Maven 非标准源码位置。
+    """
+    patterns = [
+        ("下载", r"^\s*(?:fetch|curl|wget)\s+"),
+        ("校验", r"sha256|sha512|--verify"),
+        ("准备", r"--prepare|--generate"),
+        ("构建", r"\bmvnw?\s+.*\b(?:package|verify)\b"),
+        ("验包", r"\bpython3?\s+\S+\.py\s+.*\.jar"),
+    ]
+    for name in preparation_scripts(root, source):
+        lines = (root / name).read_text(errors="replace").splitlines()
+        phases = []
+        for number, line in enumerate(lines, 1):
+            if not line.strip().startswith("#"):
+                phases.extend(
+                    f"{label} L{number}"
+                    for label, pattern in patterns
+                    if re.search(pattern, line)
+                )
+        yield name + " " + "、".join(phases)
 
 
 def java_builds(root):
@@ -193,4 +310,8 @@ def java_builds(root):
                     finding_codes=[],
                 )
             )
+            if kind == "maven-verify":
+                source = maven_input(root, folder / "pom.xml")
+                if source:
+                    commands[-1]["java_source"] = source
     return commands

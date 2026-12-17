@@ -13,7 +13,7 @@ import sys
 import uuid
 
 from .dashboard import module_plan, overview
-from .detect import java_template
+from .detect import java_template, preparation_scripts
 from . import __version__, RULE_SET_VERSION
 from .onboarding import (
     scaffold_frontend,
@@ -33,14 +33,17 @@ from .inventory import (
 from .exceptions import apply_exceptions
 from .adapters import REGISTRY, advanced_checks
 from .checks import black_check, python_docs, ruff_check
-from .config import PROFILE_ORDER, profile_selected, discover, load
+from .config import PROFILE_ORDER, profile_selected, discover, load, inside, walk
 from .cpp import cpp_docs
+from .tasks import snapshot, CheckError
 from .process import execute, junit_result
 from .reporting import (
     compare_reports,
     doctor,
     sarif,
     risk_list,
+    diagnostic_rows,
+    diagnostic_summary,
     project_risk,
     risk_overview,
     repair_review,
@@ -156,6 +159,98 @@ def builtin_checks(root, cfg, files, output):
     return results
 
 
+def run_build(root, item, output):
+    """按准备、构建、成品检查顺序执行，任一阶段失败即停止。
+
+    Args:
+        root: 工程根目录。
+        item: 已校验的命令配置。
+        output: 运行证据目录。
+    """
+    name = item["id"]
+    junit = output / (name + ".junit.xml")
+    collect = any("{junit}" in arg for arg in item["argv"])
+    if collect and (junit.exists() or junit.is_symlink()):
+        return dict(status="error", reason="拒绝复用已有 JUnit 文件")
+    work = root
+    if "inputs" in item:
+        directory = output / (name + ".build")
+        directory.mkdir()
+        work = snapshot(root, directory, item)
+    stages = []
+    result = {}
+    for stage in ("prepare", "argv", "verify"):
+        if stage not in item:
+            continue
+        if stage == "argv":
+            if source := item.get("java_source"):
+                folder = inside(work, source)
+                if not folder.is_dir() or not any(
+                    path.suffix == ".java" for path in walk(folder)
+                ):
+                    scripts = preparation_scripts(root, source)
+                    return dict(
+                        status="error",
+                        stages=stages,
+                        reason=f"构建前置源码缺失 {source}，需先完成下载、校验或生成。候选脚本 "
+                        + ("、".join(scripts) or "未识别"),
+                        preparation_scripts=scripts,
+                    )
+            if collect and (junit.exists() or junit.is_symlink()):
+                return dict(
+                    status="error", stages=stages, reason="准备阶段不得提供构建测试报告"
+                )
+            if "artifact" in item:
+                artifact = work / item["artifact"]
+                inside(work, item["artifact"])
+                if artifact.exists() or artifact.is_symlink():
+                    return dict(
+                        status="error", stages=stages, reason="拒绝复用已有构建产物"
+                    )
+        log = name if stage == "argv" else name + "." + stage
+        args = [
+            (
+                str(output / (name + ".cache"))
+                if arg == "{gradle_cache}"
+                else arg.replace("{junit}", str(junit))
+            )
+            for arg in item[stage]
+        ]
+        row = execute(
+            args,
+            work,
+            output / (log + ".log"),
+            item["timeout"],
+            item["finding_codes"] if stage == "argv" else (),
+        )
+        if stage == "argv":
+            result = row
+            if collect:
+                junit_result(junit, result)
+        stages.append(dict(row, stage=stage))
+        if row["status"] != "pass":
+            return dict(row, stages=stages) if "inputs" in item else row
+        if stage in {"argv", "verify"} and "artifact" in item:
+            path = work / item["artifact"]
+            if (
+                path.is_symlink()
+                or not inside(work, item["artifact"]).is_file()
+                or not path.stat().st_size
+            ):
+                return dict(status="error", stages=stages, reason="未生成非空构建产物")
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if stage == "verify" and digest != result["artifact_sha256"]:
+                return dict(
+                    status="error", stages=stages, reason="验包期间产物内容发生变化"
+                )
+            result["artifact_sha256"] = digest
+    if "inputs" in item:
+        result["stages"] = stages
+        result["seconds"] = sum(row.get("seconds", 0) for row in stages)
+    return result
+
+
 def command_checks(root, cfg, profile, enabled, output):
     """按模式运行显式配置命令，未授权执行时仅记录未执行。
 
@@ -179,34 +274,10 @@ def command_checks(root, cfg, profile, enabled, output):
                 ),
             }
         else:
-            junit = output / (item["id"] + ".junit.xml")
-            collect = any("{junit}" in arg for arg in item["argv"])
-            if collect and (junit.exists() or junit.is_symlink()):
-                results.append(
-                    dict(
-                        id=item["id"],
-                        selected=True,
-                        status="error",
-                        reason="拒绝复用已有 JUnit 文件",
-                    )
-                )
-                continue
-            result = execute(
-                [
-                    (
-                        str(output / (item["id"] + ".cache"))
-                        if arg == "{gradle_cache}"
-                        else arg.replace("{junit}", str(junit))
-                    )
-                    for arg in item["argv"]
-                ],
-                root,
-                output / (item["id"] + ".log"),
-                item["timeout"],
-                item["finding_codes"],
-            )
-            if collect:
-                junit_result(junit, result)
+            try:
+                result = run_build(root, item, output)
+            except (CheckError, OSError, ValueError) as exc:
+                result = dict(status="error", reason=str(exc))
         results.append(dict(result, id=item["id"], selected=selected))
     return results
 
@@ -232,6 +303,7 @@ def write_report(output, report):
         output: 本次检查的独立输出目录，调用前应已创建。
         report: 包含检查结果、范围和运行元信息的报告映射。
     """
+    summary = report["diagnostic_summary"] = diagnostic_summary(report)
     report["risks"] = risk_list(report)
     report["project_risk"] = project_risk(report)
     (output / "report.json").write_text(
@@ -247,6 +319,19 @@ def write_report(output, report):
         "通过仅指本次已执行的规则子集，不是完整 Google/Doxygen 或业务正确性认证。",
         "",
     ]
+    lines.append(
+        f"原始诊断 {summary['raw']} 条，跨检查合并 {summary['duplicates']} 条，独立问题 {summary['unique']} 条"
+    )
+    categories = report.get("inventory", {}).get("source_categories", {})
+    for key, label in (
+        ("project", "项目源码"),
+        ("third_party", "第三方路径"),
+        ("minified", "压缩文件"),
+        ("generated", "生成文件"),
+    ):
+        lines.append(
+            f"{label} {list(categories.values()).count(key)} 个文件，{summary['by_category'].get(key, 0)} 条独立诊断"
+        )
     lines.extend(risk_overview(report))
     if "completeness" in report:
         lines.extend(summary_lines(report))
@@ -263,11 +348,17 @@ def write_report(output, report):
         for risk in report["risks"]:
             location = f"{risk['file']}:{risk['line']}" if risk.get("file") else ""
             lines.append(
-                f"  {risk['priority']} {risk['check']} {location} [{risk['rule']}] {risk['message']}"
+                f"  {risk['priority']} {','.join(risk.get('sources', [risk['check']]))} {location} [{risk['rule']}] {risk['message']}"
             )
     (output / "risk-summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    for result in report["results"]:
+    for result in diagnostic_rows(report):
         lines.append(f"{result['id']}：{LABELS[result['status']]}")
+        for phase in result.get("stages", []):
+            lines.append(
+                f"  {phase['stage']} {phase['status']} 证据 {phase.get('log', '')}"
+            )
+        if result.get("artifact_sha256"):
+            lines.append(f"  产物 SHA-256 {result['artifact_sha256']}")
         if "seconds" in result:
             lines.append(f"  耗时 {result['seconds']} 秒")
         if "tests" in result:
@@ -396,7 +487,6 @@ def check(args):
         )
     files = discover(root, cfg)
     if not files and "ros2-packages" in cfg["checks"]:
-        from .config import walk
 
         if not any(item.name == "package.xml" for item in walk(root)):
             raise ValueError("未找到 ROS 包清单")

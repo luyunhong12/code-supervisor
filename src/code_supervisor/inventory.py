@@ -6,7 +6,7 @@ import hashlib
 from operator import itemgetter
 
 from .adapters import REGISTRY, COMMON, OPTIONS
-from .config import CHECKS, EXCLUDED, source_language
+from .config import CHECKS, AMBIGUOUS, pruned, source_language, tracked_sources
 
 INPUTS = {
     ".yaml",
@@ -93,6 +93,46 @@ def capability_catalog():
     return rows
 
 
+def excluded_files(folder):
+    """统计被剪枝的产物和第三方目录内可识别源码，跳过依赖缓存和链接。
+
+    Args:
+        folder: 被排除的目录。
+    """
+    from .config import EXCLUDED
+
+    for path in folder.iterdir():
+        if path.is_symlink():
+            continue
+        if path.is_dir():
+            if path.name not in EXCLUDED - AMBIGUOUS - {"vendor"}:
+                yield from excluded_files(path)
+        elif path.is_file() and source_language(path):
+            yield path
+
+
+def source_category(name):
+    """根据明确的文件命名和路径线索分类，不以分类豁免检查。
+
+    Args:
+        name: 工程相对路径。
+    """
+    *parents, filename = name.lower().split("/")
+    if ".min." in filename:
+        return "minified"
+    if set(parents).intersection(
+        {"third_party", "third-party", "external", "vendor", "vendors"}
+    ):
+        return "third_party"
+    if (
+        set(parents).intersection({"generated", "generated-sources", "__generated__"})
+        or ".generated." in filename
+        or filename.endswith((".pb.cc", ".pb.h", "_pb2.py"))
+    ):
+        return "generated"
+    return "project"
+
+
 def project_inventory(root, cfg, files, output):
     """在源码范围之外也查找工程输入，列出忽略的目录，不跟随链接。
 
@@ -106,14 +146,26 @@ def project_inventory(root, cfg, files, output):
     groups = {}
     languages = set(files.values())
     hints = set()
+    tracked = tracked_sources(root)
+    excluded_sources = []
     stack = [root]
     while stack:
         for path in sorted(stack.pop().iterdir()):
             if path == output:
                 continue
             name = path.relative_to(root).as_posix()
-            if path.is_symlink() or path.name in EXCLUDED:
+            if path.is_symlink():
                 excluded.append(name)
+                continue
+            if pruned(root, path, tracked):
+                excluded.append(name)
+                if path.is_file() and source_language(path):
+                    excluded_sources.append(name)
+                elif path.is_dir() and path.name in AMBIGUOUS | {"vendor"}:
+                    excluded_sources.extend(
+                        item.relative_to(root).as_posix()
+                        for item in excluded_files(path)
+                    )
                 continue
             if path.is_dir():
                 stack.append(path)
@@ -128,6 +180,7 @@ def project_inventory(root, cfg, files, output):
                         fnmatch.fnmatch(name, pattern) for pattern in cfg["exclude"]
                     ):
                         excluded.append(name)
+                        excluded_sources.append(name)
                     else:
                         omitted.append(name)
                         directory = name.split("/", 1)[0] if "/" in name else "."
@@ -173,6 +226,7 @@ def project_inventory(root, cfg, files, output):
                     hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return dict(
         languages=sorted(languages),
+        source_categories={name: source_category(name) for name in files},
         feature_hints=sorted(hints),
         package_manifests=sorted(packages),
         build_files=sorted(builds),
@@ -188,6 +242,7 @@ def project_inventory(root, cfg, files, output):
             for (directory, language), paths in sorted(groups.items())
         ],
         excluded=sorted(excluded),
+        excluded_sources=sorted(excluded_sources),
         unclassified=sorted(other),
     )
 
@@ -490,6 +545,9 @@ def summary_lines(report):
                 else "无可用分母"
             )
             lines.append(f"{label} {metric['covered']}/{metric['total']}  {rate}")
+    lines.append(
+        f"单独排除的可识别源码 {len(inventory.get('excluded_sources', []))} 个（不遍历依赖、缓存和符号链接）"
+    )
     gaps = inventory.get("scope_gaps", [])
     if gaps:
         lines.append(

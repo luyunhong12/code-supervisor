@@ -82,6 +82,70 @@ class JavaAudit extends TreePathScanner<Void, Void> {
     }
 
     @Override
+    public Void visitMethodInvocation(MethodInvocationTree call, Void unused) {
+        if (call.getMethodSelect() instanceof MemberSelectTree select
+                && select.getIdentifier().contentEquals("isAssignableFrom")
+                && select.getExpression() instanceof MethodInvocationTree component
+                && component.getMethodSelect() instanceof MemberSelectTree getter
+                && getter.getIdentifier().contentEquals("getComponentType")
+                && component.getArguments().isEmpty()
+                && call.getArguments().size() == 1
+                && call.getArguments().get(0) instanceof MemberSelectTree literal
+                && literal.getIdentifier().contentEquals("class")) {
+            issue(call, "JAVA-ARRAY-ASSIGNABILITY");
+        }
+        return super.visitMethodInvocation(call, unused);
+    }
+
+    /** 跟踪同一类内无歧义的单返回值谓词，重载和递归不推断。 */
+    private boolean typePredicate(ExpressionTree value, ClassTree owner, Set<MethodTree> seen) {
+        while (value instanceof ParenthesizedTree group) value = group.getExpression();
+        if (value instanceof InstanceOfTree) return true;
+        if (!(value instanceof MethodInvocationTree call) || owner == null) return false;
+        String name;
+        if (call.getMethodSelect() instanceof IdentifierTree simple) {
+            name = simple.getName().toString();
+        } else if (call.getMethodSelect() instanceof MemberSelectTree select
+                && select.getExpression() instanceof IdentifierTree receiver
+                && receiver.getName().contentEquals("this")) {
+            name = select.getIdentifier().toString();
+        } else {
+            return false;
+        }
+        MethodTree target = null;
+        for (Tree member : owner.getMembers()) {
+            if (member instanceof MethodTree method && method.getName().contentEquals(name)
+                    && method.getParameters().size() == call.getArguments().size()) {
+                if (target != null) return false;
+                target = method;
+            }
+        }
+        if (target == null || target.getBody() == null || !seen.add(target)) return false;
+        var statements = target.getBody().getStatements();
+        return statements.size() == 1 && statements.get(0) instanceof ReturnTree result
+                && typePredicate(result.getExpression(), owner, seen);
+    }
+
+    @Override
+    public Void visitEnhancedForLoop(EnhancedForLoopTree loop, Void unused) {
+        StatementTree body = loop.getStatement();
+        if (body instanceof BlockTree block) {
+            var statements = block.getStatements();
+            if (!statements.isEmpty() && statements.subList(0, statements.size() - 1)
+                    .stream().allMatch(statement -> statement instanceof VariableTree)) {
+                body = statements.get(statements.size() - 1);
+            }
+        }
+        var scope = getCurrentPath();
+        while (scope != null && !(scope.getLeaf() instanceof ClassTree)) scope = scope.getParentPath();
+        if (body instanceof ReturnTree exit && typePredicate(exit.getExpression(),
+                scope == null ? null : (ClassTree) scope.getLeaf(), new HashSet<>())) {
+            issue(exit, "JAVA-FIRST-ELEMENT");
+        }
+        return super.visitEnhancedForLoop(loop, unused);
+    }
+
+    @Override
     public Void visitCatch(CatchTree node, Void unused) {
         if (node.getBlock().getStatements().isEmpty()) {
             issue(node, "JAVA-EMPTY-CATCH");

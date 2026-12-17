@@ -1,9 +1,12 @@
 """追踪 ROS 2 注册点可达的阻塞操作和跨回调字段冲突。"""
 
 import ast
+import re
 from collections import Counter, defaultdict, deque
 
-from .call_index import CppIndex, PythonIndex
+from .call_index import CPP, CppIndex, PythonIndex
+from .cpp import nodes
+from .cpp_flow import owner_name
 from .checks import finding
 from .ros_graph import sources
 from .tasks import CheckError, save
@@ -80,11 +83,110 @@ def trace(index, entry, record, fields, locks):
             )
 
 
-def shared_reviews(fields):
+def spin_owners(index):
+    """关联同一块内直接构造的节点与单线程 spin 调用。
+
+    Args:
+        index: 已解析的 C++ 源码索引。
+    """
+    for functions in index.functions.values():
+        for path, body in functions:
+            for call in nodes(body):
+                if (
+                    call.type != "call_expression"
+                    or call.child_by_field_name("function").text != b"rclcpp::spin"
+                ):
+                    continue
+                args = call.child_by_field_name("arguments").named_children
+                if len(args) != 1 or args[0].type != "identifier":
+                    continue
+                owner = constructed_node(call, args[0].text)
+                if owner:
+                    yield path, owner, call.start_point.row + 1
+
+
+def constructed_node(call, name):
+    """沿语句块向前查找构造，遇到同名声明或重新赋值时停止。
+
+    Args:
+        call: spin 调用。
+        name: 节点变量名。
+    """
+    current = call
+    while current.parent and current.parent.type in {
+        "expression_statement",
+        "compound_statement",
+        "if_statement",
+    }:
+        if current.parent.type == "if_statement":
+            condition = current.parent.child_by_field_name("condition")
+            if not condition or any(
+                part.type == "identifier" and part.text == name
+                for part in nodes(condition)
+            ):
+                return None
+        if current.parent.type == "compound_statement":
+            prior = current.prev_named_sibling
+            while prior:
+                if prior.type != "comment" and re.search(
+                    rb"\b" + re.escape(name) + rb"\b", prior.text
+                ):
+                    if prior.type != "declaration":
+                        return None
+                    match = re.fullmatch(
+                        rb"auto\s+"
+                        + re.escape(name)
+                        + rb"\s*=\s*std::make_shared<([\w:]+)>\s*\(.*\)\s*;",
+                        prior.text,
+                        re.S,
+                    )
+                    return match[1].decode() if match else None
+                prior = prior.prev_named_sibling
+        current = current.parent
+    return None
+
+
+def default_group(node, kind):
+    """只接受直接继承 Node 且使用默认组的当前实例回调。
+
+    Args:
+        node: 注册调用。
+        kind: 注册方法。
+    """
+    target = node.child_by_field_name("function").text.decode().removeprefix("this->")
+    args = [
+        arg
+        for arg in node.child_by_field_name("arguments").named_children
+        if arg.type != "comment"
+    ]
+    if target.split("<")[0] != kind or len(args) != CPP[kind] + 1:
+        return None
+    captures = args[CPP[kind]].child_by_field_name("captures")
+    if not captures or not re.fullmatch(rb"\[\s*this\s*\]", captures.text):
+        return None
+    parent = node.parent
+    while parent and parent.type not in {"class_specifier", "struct_specifier"}:
+        parent = parent.parent
+    if not parent:
+        return None
+    bases = [
+        child.text
+        for child in parent.named_children
+        if child.type == "base_class_clause"
+    ]
+    if re.fullmatch(rb":\s*public\s+rclcpp::Node", b"".join(bases)):
+        return owner_name(node)
+    return None
+
+
+def shared_reviews(fields, schedules, serialized, static_fields):
     """列出不同注册点无共同保护锁且至少一方写入的首对访问。
 
     Args:
         fields: 按源码、类和字段分组的访问明细。
+        schedules: 可定位的节点与默认组。
+        serialized: 记录已识别的串行回调访问。
+        static_fields: 跨节点实例共享的静态数据成员。
     """
     for (owner, attr), accesses in fields.items():
         label = (
@@ -92,19 +194,29 @@ def shared_reviews(fields):
             if isinstance(owner, str)
             else f"第 {owner[1]} 行类的 self.{attr}"
         )
+        evidence = {}
         for first, line, write, held, path in accesses:
             if not write:
                 continue
-            other = next(
-                (
-                    item
-                    for item in accesses
-                    if item[0] != first and not held.intersection(item[3])
-                ),
-                None,
-            )
-            if other:
-                second, location, _, _, other_path = other
+            schedule = schedules.get(first)
+            for second, location, _, guards, other_path in accesses:
+                if first == second or held.intersection(guards):
+                    continue
+                if (
+                    schedule
+                    and (owner, attr) not in static_fields
+                    and schedule[0] == owner
+                    and schedules.get(second) == schedule
+                ):
+                    pair = tuple(sorted((first[2], second[2])))
+                    evidence[pair] = dict(
+                        field=label,
+                        registrations=list(pair),
+                        spin_line=schedule[1],
+                        file=first[0],
+                        reason="rclcpp::spin 与同一节点默认互斥回调组，仅覆盖这两个注册点",
+                    )
+                    continue
                 yield dict(
                     file=path,
                     line=line,
@@ -112,6 +224,11 @@ def shared_reviews(fields):
                     reason=f"人工核对 {label}，注册点 {first[0]}:{first[1]} 写入，与 {second[0]}:{second[1]} 在 {other_path}:{location} 的访问未见共同保护锁，请确认执行器和回调组是否允许并发",
                 )
                 break
+            else:
+                continue
+            break
+        else:
+            serialized.extend(evidence.values())
 
 
 def callbacks(root, files, options, output):
@@ -131,12 +248,15 @@ def callbacks(root, files, options, output):
     native = [path for path in paths if files[path] == "cpp"]
     expanded, compilation = preprocess(root, native, options, output)
     cpp = CppIndex(root, native, expanded)
+    spins = {(path, owner): line for path, owner, line in spin_owners(cpp)}
+    schedules = {}
+    serialized = []
     for index in (
         PythonIndex(root, [path for path in paths if files[path] == "python"]),
         cpp,
     ):
         unparsed.extend(index.unparsed)
-        for path, line, kind, entry in index.callbacks():
+        for position, (path, line, kind, entry) in enumerate(index.callbacks()):
             record = dict(
                 file=path,
                 line=line,
@@ -147,6 +267,13 @@ def callbacks(root, files, options, output):
                 unresolved=[],
             )
             records.append(record)
+            if index is cpp:
+                owner = default_group(cpp.registrations[position][1], kind)
+                if (path, owner) in spins:
+                    schedules[path, line, record["ordinal"]] = (
+                        owner,
+                        spins[path, owner],
+                    )
             if not entry:
                 manual.append(
                     dict(
@@ -197,7 +324,7 @@ def callbacks(root, files, options, output):
         errors.append("部分回调无法解析")
     if unparsed:
         errors.append(f"{len(unparsed)} 个源码文件语法树不完整，调用关系仅供复核")
-    manual.extend(shared_reviews(fields))
+    manual.extend(shared_reviews(fields, schedules, serialized, cpp.static_fields))
     resolved = sum(len(row["resolved"]) for row in records)
     blocked = sum(len(row["blocking"] or []) for row in records)
     sites = [site for row in records for site in row["unresolved"]]
@@ -211,10 +338,11 @@ def callbacks(root, files, options, output):
         reason="，".join(errors),
         unparsed_files=sorted(unparsed),
         evidence=save(output, "callbacks", records),
+        serialized_accesses=serialized,
         languages=cpp.languages,
         compilation=compilation,
         calls=dict(resolved=resolved, blocking=blocked, unresolved=unresolved),
         unresolved_categories=dict(sorted(categories.items())),
         unresolved_locations=len(locations),
-        scope=f"共 {len(records)} 个回调注册点，{resolved} 个已展开调用，{blocked} 个潜在阻塞点，{unresolved} 个未展开调用（含外部库，按文件、行和目标去重后 {len(locations)} 处），仅跟踪可静态定位的实现，不推断宏、动态分派和执行器调度",
+        scope=f"共 {len(records)} 个回调注册点，{resolved} 个已展开调用，{blocked} 个潜在阻塞点，{unresolved} 个未展开调用（含外部库，按文件、行和目标去重后 {len(locations)} 处），仅跟踪可静态定位的实现，仅识别直接构造节点的 rclcpp::spin 与默认互斥组，不推断独立线程、宏或动态分派",
     )

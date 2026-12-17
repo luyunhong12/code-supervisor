@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import sys
 
-from .config import GENERATED_DIRS, inside
+from .config import GENERATED_DIRS, inside, pruned, tracked_sources
 from .process import execute
 
 
@@ -92,20 +92,23 @@ def selected_files(root, files, options, language):
     return names
 
 
-def snapshot_files(root, path):
+def snapshot_files(root, path, tracked=None):
     """按公共排除规则提前剪枝，拒绝实际选中源码中的符号链接。
 
     Args:
         root: 原工程根目录，用于判断相对路径的各级目录。
         path: 本次递归处理的工程内文件或目录，不跟随符号链接。
+        tracked: 工程内跟踪路径及父目录。
     """
-    if any(part in GENERATED_DIRS for part in path.relative_to(root).parts):
+    if tracked is None:
+        tracked = tracked_sources(root)
+    if pruned(root, path, tracked, GENERATED_DIRS):
         return
     if path.is_symlink():
         raise CheckError(f"副本输入含符号链接：{path}")
     if path.is_dir():
         for child in sorted(path.iterdir()):
-            yield from snapshot_files(root, child)
+            yield from snapshot_files(root, child, tracked)
     elif path.is_file():
         yield path
 
@@ -130,13 +133,14 @@ def snapshot(root, output, options):
     target = output / "workspace"
     target.mkdir()
     manifests = {}
+    tracked = tracked_sources(root)
     for name in names:
         if (root / name).is_symlink():
             raise CheckError(f"副本输入为符号链接：{name}")
         path = inside(root, name)
         if not path.exists() or output.is_relative_to(path):
             raise CheckError(f"无效副本输入：{name}")
-        for item in snapshot_files(root, path):
+        for item in snapshot_files(root, path, tracked):
             rel = item.relative_to(root)
             destination = target / rel
             destination.parent.mkdir(parents=True, exist_ok=True)

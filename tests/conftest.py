@@ -33,18 +33,19 @@ def pytest_collection_modifyitems(items):
     target = (
         Path(name.removeprefix("src/")).with_suffix("").as_posix().replace("/", ".")
     )
+    matching_test = f"test_{Path(name).stem}.py"
     priorities = {}
     for item in items:
         if item.module not in priorities:
             priorities[item.module] = not references_target(item.module, target)
 
     def priority(item):
-        """按已收集模块的直接引用关系排序。
+        """优先同名测试文件，再按直接引用排序，兼容 runpy 加载的脚本。
 
         Args:
             item: 当前测试项。
         """
-        return priorities[item.module]
+        return item.path.name != matching_test, priorities[item.module]
 
     items.sort(key=priority)
 

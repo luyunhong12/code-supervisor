@@ -248,7 +248,31 @@ def document_tree(path, source):
     """
     if not str(path).endswith(".c"):
         source = cpp_parameter_source(source)
-    tree, _ = parse_native(path, source)
+    tree, language = parse_native(path, source)
+    if language == "c++" and tree.root_node.has_error:
+        # 语法库将自由函数的删除定义解析为缺少操作数的 delete 表达式。
+        # 只在文档语法树中遮去该后缀，保留原字节及位置供参数检查核对。
+        adapted = bytearray(source)
+        for node in nodes(tree.root_node):
+            if node.type != "init_declarator" or node.parent.type != "declaration":
+                continue
+            decl = node.child_by_field_name("declarator")
+            value = node.child_by_field_name("value")
+            if (
+                decl
+                and decl.type == "function_declarator"
+                and value
+                and value.type == "delete_expression"
+                and value.has_error
+                and re.fullmatch(
+                    rb"\s*=\s*delete", source[decl.end_byte : node.end_byte]
+                )
+            ):
+                adapted[decl.end_byte : node.end_byte] = re.sub(
+                    rb"\S", b" ", source[decl.end_byte : node.end_byte]
+                )
+        if adapted != source:
+            tree, _ = parse_native(path, bytes(adapted), language)
     return source, tree
 
 

@@ -3,6 +3,9 @@
 import fnmatch
 import math
 import re
+import os
+from pathlib import Path
+import subprocess
 import tomllib
 
 from .adapters import REGISTRY, validate_settings
@@ -28,6 +31,17 @@ GENERATED_DIRS = {
 }
 # vendor 不参与自有源码扫描，但可作为隔离构建的输入。
 EXCLUDED = GENERATED_DIRS | {"vendor"}
+JS_SUFFIXES = {
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".jsx",
+    ".vue",
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+}
 CPP_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
 CHECKS = {"python-docs", "black", "ruff", "cpp-docs"}
 PROFILE_ORDER = {"quick": 0, "full": 1, "deep": 2, "stability": 3, "release": 4}
@@ -121,6 +135,18 @@ def load(root, config_path):
     ids = set()
     for item in commands:
         validate_command(item, ids)
+        for path in [
+            *item.get("inputs", []),
+            *([item["artifact"]] if "artifact" in item else []),
+        ]:
+            if Path(path).is_absolute() or ".." in Path(path).parts:
+                raise ValueError("构建输入和产物须为工程内相对路径")
+            inside(root, path)
+        if "java_source" in item:
+            source = item["java_source"]
+            if not isinstance(source, str) or not source:
+                raise ValueError("java_source 必须是工程内的非空目录路径")
+            inside(root, source)
     required = cfg.setdefault("required", {})
     if not isinstance(required, dict) or set(required) - PROFILES:
         raise ValueError("required 含未知模式")
@@ -164,6 +190,11 @@ def validate_command(item, ids):
         "profile",
         "timeout",
         "finding_codes",
+        "java_source",
+        "inputs",
+        "prepare",
+        "verify",
+        "artifact",
     }:
         raise ValueError("commands 含未知字段")
     name = item.get("id", "")
@@ -175,13 +206,28 @@ def validate_command(item, ids):
     ):
         raise ValueError(f"命令 id 无效或重复：{name}")
     ids.add(name)
-    argv = item.get("argv")
-    if (
-        not isinstance(argv, list)
-        or not argv
-        or not all(isinstance(a, str) and a and "\0" not in a for a in argv)
-    ):
-        raise ValueError(f"{name}: argv 必须是非空字符串数组")
+    for key in ("argv", "prepare", "verify"):
+        if key != "argv" and key not in item:
+            continue
+        argv = item.get(key)
+        if (
+            not isinstance(argv, list)
+            or not argv
+            or not all(isinstance(a, str) and a and "\0" not in a for a in argv)
+        ):
+            raise ValueError(f"{name}: {key} 必须是非空字符串数组")
+    if {"inputs", "prepare", "verify", "artifact"}.intersection(item):
+        inputs = item.get("inputs")
+        if (
+            not isinstance(inputs, list)
+            or not inputs
+            or not all(isinstance(path, str) and path.strip() for path in inputs)
+        ):
+            raise ValueError(f"{name}: 多阶段构建必须声明 inputs")
+        if "artifact" in item and (
+            not isinstance(item["artifact"], str) or not item["artifact"].strip()
+        ):
+            raise ValueError(f"{name}: artifact 必须是工程内文件路径")
     if item.get("profile", "full") not in PROFILES:
         raise ValueError(f"{name}: profile 无效")
     timeout = item.setdefault("timeout", 120)
@@ -199,6 +245,65 @@ def validate_command(item, ids):
         raise ValueError(f"{name}: finding_codes 必须为正退出码列表")
 
 
+# 这些名字也可能是包名或业务目录，不能仅凭目录名判定为构建产物。
+AMBIGUOUS = {"log", "build", "install", "target", "dist", "coverage"}
+
+
+def tracked_sources(root):
+    """获取版本库中可能被默认目录规则遮蔽的文件及其父路径。
+
+    Args:
+        root: 选定的扫描根目录。
+    """
+    if not any(
+        (folder / ".git/HEAD").is_file() or (folder / ".git").is_file()
+        for folder in (root, *root.parents)
+    ):
+        return set()
+    result = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--", "."],
+        capture_output=True,
+        timeout=30,
+        env={
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("GIT_")
+        },
+    )
+    if result.returncode:
+        raise OSError("无法读取 Git 跟踪清单：" + os.fsdecode(result.stderr))
+    paths = set()
+    for raw in result.stdout.split(b"\0"):
+        rel = Path(os.fsdecode(raw))
+        if AMBIGUOUS.intersection(rel.parts):
+            path = root / rel
+            paths.add(path)
+            paths.update(path.parents)
+    return paths
+
+
+def pruned(root, path, tracked, excluded=EXCLUDED):
+    """对同名目录结合源码位置及 Git 索引判定，硬排除和符号链接优先。
+
+    Args:
+        root: 项目根目录。
+        path: 当前文件或目录。
+        tracked: 受版本控制的路径及其父目录。
+        excluded: 源码选择或构建快照的目录规则。
+    """
+    parts = path.relative_to(root).parts
+    for i, part in enumerate(parts):
+        if part not in excluded:
+            continue
+        if part not in AMBIGUOUS:
+            return True
+        if "src" in parts[:i]:
+            continue
+        if path not in tracked:
+            return True
+    return False
+
+
 def discover(root, cfg):
     """发现范围内的 Python/C++/Java/JavaScript/Vue/TypeScript 文件，含未跟踪文件和 Python shebang。
 
@@ -210,14 +315,15 @@ def discover(root, cfg):
         cfg: 已完成边界校验的工程配置映射。
     """
     found = {}
+    tracked = tracked_sources(root)
     for name in cfg["source"]:
         if (root / name).is_symlink():
             continue
         source = inside(root, name)
-        candidates = [source] if source.is_file() else walk(source)
+        candidates = [source] if source.is_file() else walk(source, root, tracked)
         for path in candidates:
             rel = path.relative_to(root)
-            if path.is_symlink() or any(part in EXCLUDED for part in rel.parts):
+            if path.is_symlink() or pruned(root, path, tracked):
                 continue
             if any(fnmatch.fnmatch(rel.as_posix(), pat) for pat in cfg["exclude"]):
                 continue
@@ -227,17 +333,22 @@ def discover(root, cfg):
     return dict(sorted(found.items()))
 
 
-def walk(folder):
+def walk(folder, root=None, tracked=None):
     """递归返回普通文件，提前剪去生成目录和符号链接。
 
     Args:
         folder: 要递归扫描的目录。
+        root: 范围判断的根目录。
+        tracked: 可复用的索引路径集合。
     """
+    root = root or folder
+    if tracked is None:
+        tracked = tracked_sources(root)
     for path in sorted(folder.iterdir()):
-        if path.is_symlink() or path.name in EXCLUDED:
+        if path.is_symlink() or pruned(root, path, tracked):
             continue
         if path.is_dir():
-            yield from walk(path)
+            yield from walk(path, root, tracked)
         elif path.is_file():
             yield path
 
@@ -252,17 +363,7 @@ def source_language(path):
         return "java"
     if path.suffix in CPP_SUFFIXES:
         return "cpp"
-    elif path.suffix in {
-        ".js",
-        ".mjs",
-        ".cjs",
-        ".jsx",
-        ".vue",
-        ".ts",
-        ".tsx",
-        ".mts",
-        ".cts",
-    }:
+    elif path.suffix in JS_SUFFIXES:
         return "javascript"
     elif path.suffix == ".py":
         return "python"

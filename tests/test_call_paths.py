@@ -713,3 +713,141 @@ def test_zero_bounds():
         )
     )
     assert [r["line"] for r in rows] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    "spin, extra, expected",
+    [
+        ("rclcpp::spin(n);", "", 0),
+        ("executor.spin();", "", 1),
+        ("rclcpp::spin(other);", "", 1),
+        ("n = other; rclcpp::spin(n);", "", 1),
+        ("rclcpp::spin(n);", "create_wall_timer(d,[this](){use(x);},group);", 1),
+    ],
+)
+def test_default_group_schedule(tmp_path, spin, extra, expected):
+    """只在同一节点默认互斥组有直接调度证据时归档访问。
+
+    Args:
+        tmp_path: 临时源码目录。
+        spin: 执行器调用。
+        extra: 额外注册语句。
+        expected: 预期人工复核数。
+    """
+    row = review(
+        tmp_path,
+        {
+            "n.cpp": """
+class N : public rclcpp::Node {
+  int x;
+  void start(){
+    create_wall_timer(d,[this](){x++;});
+    create_service<S>("read",[this](){use(x);});
+"""
+            + extra
+            + "}}; int main(){auto n = std::make_shared<N>();"
+            + spin
+            + "}"
+        },
+    )
+    assert [item["rule"] for item in row["exceptions"]] == ["ROS-SHARED"] * expected
+    assert len(row["serialized_accesses"]) == 1 - expected
+
+
+@pytest.mark.parametrize(
+    "storage, spin, extra, pairs",
+    [
+        ("inline static ", "rclcpp::spin(n);", "", []),
+        ("", "if(auto n = other; n){rclcpp::spin(n);}", "", []),
+        ("", "if((n = other)){rclcpp::spin(n);}", "", []),
+        (
+            "",
+            "if(enabled){rclcpp::spin(n);}",
+            "create_wall_timer(d,[this](){x++;});",
+            [[1, 2], [1, 3], [2, 3]],
+        ),
+    ],
+)
+def test_schedule_evidence(tmp_path, storage, spin, extra, pairs):
+    """静态字段与遮蔽变量保留复核，串行回调按注册对去重。
+
+    Args:
+        tmp_path: 临时目录。
+        storage: 字段存储说明符。
+        spin: 执行器入口。
+        extra: 第三个注册点。
+        pairs: 可以确认串行的注册对。
+    """
+    row = review(
+        tmp_path,
+        {
+            "n.cpp": "class N : public rclcpp::Node {"
+            + storage
+            + """
+    int x = 0;
+    void start(){
+      create_wall_timer(d,[this](){x++;});
+      create_wall_timer(d,[this](){use(x);});
+    """
+            + extra
+            + "}}; int main(){auto n = std::make_shared<N>();"
+            + spin
+            + "}"
+        },
+    )
+    assert row["status"] == "pass"
+    assert [item["rule"] for item in row["exceptions"]] == (
+        [] if pairs else ["ROS-SHARED"]
+    )
+    assert sorted(item["registrations"] for item in row["serialized_accesses"]) == pairs
+
+
+@pytest.mark.parametrize(
+    "base, storage, receiver, capture, spin, serial",
+    [
+        ("rclcpp::Node", "mutable ", "", "this", "rclcpp::spin(n);", True),
+        ("rclcpp::Node", "static ", "", "this", "rclcpp::spin(n);", False),
+        ("rclcpp::Node", "", "other.", "this", "rclcpp::spin(n);", False),
+        ("rclcpp::Node", "", "", "=", "rclcpp::spin(n);", False),
+        ("rclcpp::Node", "", "", "this", "rclcpp::spin(n, opts);", False),
+        ("Wrapper", "", "", "this", "rclcpp::spin(n);", False),
+    ],
+)
+def test_schedule_provenance(tmp_path, base, storage, receiver, capture, spin, serial):
+    """只有直接注册的默认组回调可提供文件、行号及字段证据。
+
+    Args:
+        tmp_path: 临时目录。
+        base: 节点基类。
+        storage: 成员说明符。
+        receiver: 注册调用接收者。
+        capture: lambda 捕获列表。
+        spin: 调度表达式。
+        serial: 是否能关联串行调度。
+    """
+    source = f"""class N : public {base} {{
+        {storage}int x;
+        void start(){{
+          {receiver}create_subscription<T>("topic", qos, [{capture}](){{x++;}});
+          create_wall_timer(d,[this](){{use(x);}});
+        }}
+    }};
+    int main(){{
+      auto n = std::make_shared<N>();
+      // n 的调度与节点初始化分开
+      init_logging();
+      {spin}
+    }}
+    """
+    row = review(tmp_path, {"n.cpp": source})
+    assert row["status"] == "pass"
+    if serial:
+        (evidence,) = row["serialized_accesses"]
+        assert evidence["file"] == "n.cpp"
+        assert evidence["spin_line"] == 12
+        assert evidence["field"] == "N::x"
+        assert evidence["registrations"] == [1, 2]
+        assert not row["exceptions"]
+    else:
+        assert [item["rule"] for item in row["exceptions"]] == ["ROS-SHARED"]
+        assert not row["serialized_accesses"]

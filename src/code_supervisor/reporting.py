@@ -1,6 +1,7 @@
 """可移植报告、历史差异与运行环境诊断。"""
 
 from collections import Counter, defaultdict
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -10,6 +11,7 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
+from .config import JS_SUFFIXES
 from .tasks import CheckError, tool
 from .trends import trends
 
@@ -31,7 +33,7 @@ def issue_groups(report):
         report: 包含各检查器诊断的报告映射。
     """
     groups = defaultdict(list)
-    for row in report["results"]:
+    for row in diagnostic_rows(report):
         for issue in row.get("findings", []):
             groups[issue_key(row["id"], issue)].append(issue)
     return groups
@@ -199,7 +201,7 @@ def sarif(report):
     """
     results, notifications = [], []
     root = Path(report["root"])
-    for row in report["results"]:
+    for row in diagnostic_rows(report):
         if row["status"] in {"error", "not-run"}:
             notifications.append(
                 dict(
@@ -241,6 +243,11 @@ def sarif(report):
                         )
                     )
                 ]
+            if "sources" in issue:
+                result["properties"] = {
+                    "sources": issue["sources"],
+                    "issue_id": issue["issue_id"],
+                }
             results.append(result)
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -434,6 +441,73 @@ def doctor(language="all", verify=False, project=None):
     return 0 if all(row["available"] for row in rows) else 2
 
 
+def diagnostic_rows(report):
+    """按位置、规则、消息和出现序号跨文档检查配对，保留原始检查结果。
+
+    Args:
+        report: 包含原始诊断的报告。
+    """
+    rows = []
+    matched = {}
+    for row in report["results"]:
+        name = row["id"]
+        if name not in {"frontend-docs", "parameter-docs"}:
+            rows.append(row)
+            continue
+        seen = Counter()
+        findings = []
+        for issue in row.get("findings", []):
+            if (
+                name == "parameter-docs"
+                and Path(issue["file"]).suffix not in JS_SUFFIXES
+            ):
+                findings.append(issue)
+                continue
+            key = (
+                issue["file"],
+                issue["line"],
+                issue.get("column"),
+                issue["rule"],
+                issue["message"],
+                issue.get("severity"),
+                json.dumps(issue.get("exception"), sort_keys=True),
+            )
+            seen[key] += 1
+            identity = (*key, seen[key])
+            if identity in matched:
+                matched[identity]["sources"].append(name)
+                continue
+            identifier = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+            item = dict(issue, sources=[name], issue_id=identifier)
+            matched[identity] = item
+            findings.append(item)
+        rows.append(
+            dict(row, findings=findings, raw_count=len(row.get("findings", [])))
+        )
+    return rows
+
+
+def diagnostic_summary(report):
+    """按源码类别汇总去重后的诊断，不改变门禁结果。
+
+    Args:
+        report: 本次检查的完整结果。
+    """
+    categories = report.get("inventory", {}).get("source_categories", {})
+    raw = sum(len(row.get("findings", [])) for row in report["results"])
+    counts = Counter(
+        categories.get(issue["file"], "other")
+        for row in diagnostic_rows(report)
+        for issue in row.get("findings", [])
+    )
+    return dict(
+        raw=raw,
+        unique=counts.total(),
+        duplicates=raw - counts.total(),
+        by_category=dict(counts),
+    )
+
+
 def risk_list(report):
     """按处理顺序汇总未完成检查、实际诊断和人工核对，不改变门禁。
 
@@ -454,7 +528,8 @@ def risk_list(report):
         "ROS-BLOCKING",
     }
     risks = []
-    for row in report["results"]:
+    categories = report.get("inventory", {}).get("source_categories", {})
+    for row in diagnostic_rows(report):
         name = row["id"]
         status = row["status"]
         if status in {"error", "not-run"} and row.get("selected", True):
@@ -466,7 +541,7 @@ def risk_list(report):
                     message=row.get("reason") or "请先恢复检查并重新获取证据",
                 )
             )
-        if status == "fail" and not row.get("findings"):
+        if status == "fail" and not row.get("findings") and not row.get("raw_count"):
             risks.append(
                 dict(
                     priority="P1",
@@ -491,6 +566,16 @@ def risk_list(report):
                     file=item["file"],
                     line=item["line"],
                     message=item["message"],
+                    **{
+                        key: item[key]
+                        for key in ("sources", "issue_id", "column")
+                        if key in item
+                    },
+                    **(
+                        {"category": categories[item["file"]]}
+                        if item["file"] in categories
+                        else {}
+                    ),
                 )
             )
     for item in report.get("completeness", {}).get("manual_review", []):
@@ -515,6 +600,7 @@ def risk_order(item):
     """
     return (
         item["priority"],
+        item.get("category") in {"generated", "third_party", "minified"},
         item["check"],
         item.get("file") or "",
         item.get("line") or 0,
@@ -653,7 +739,7 @@ def repair_review(before, after, changes):
             reasons.append("缺少工程清单或检查完整性证据")
             break
     previous_risk = project_risk(dict(before, risks=risk_list(before)))
-    remaining = sum(len(row.get("findings", [])) for row in after["results"])
+    remaining = sum(len(row.get("findings", [])) for row in diagnostic_rows(after))
     if reasons:
         verdict = "证据不足"
     elif (

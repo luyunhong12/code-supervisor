@@ -33,10 +33,11 @@ def enclosing(node, parents, kinds):
         parents: 子节点到父节点的索引。
         kinds: 要查找的作用域类型。
     """
-    node = parents.get(node)
-    while node and not isinstance(node, kinds):
-        node = parents.get(node)
-    return node
+    while node in parents:
+        node = parents[node]
+        if isinstance(node, kinds):
+            return node
+    return None
 
 
 class PythonIndex:
@@ -477,6 +478,7 @@ class CppIndex:
         self.registrations = []
         self.unparsed = []
         self.fields = defaultdict(list)
+        self.static_fields = set()
         self.languages = {}
         for path in paths:
             if expanded and path in expanded:
@@ -491,6 +493,12 @@ class CppIndex:
                 if node.type == "field_declaration":
                     for key, value in member_types(node):
                         self.fields[key].append(value)
+                        if any(
+                            child.type == "storage_class_specifier"
+                            and child.text == b"static"
+                            for child in node.named_children
+                        ):
+                            self.static_fields.add(key)
                 if node.type == "function_definition":
                     name = cpp_name(node)
                     if name and node.child_by_field_name("body"):

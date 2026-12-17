@@ -48,6 +48,11 @@ def java_static(root, files, options, output):
         return result
     issues = []
     seen = set()
+    manual = []
+    reviews = {
+        "JAVA-ARRAY-ASSIGNABILITY": "人工核对数组元素的赋值方向，当前判断目标类能否赋给元素类型。",
+        "JAVA-FIRST-ELEMENT": "增强 for 在首个元素直接返回 instanceof 的结果，请人工核对是否需要遍历后续元素。",
+    }
     messages = {
         "JAVA-DOC-SUMMARY": "公开方法或构造器缺少中文 Javadoc 说明。",
         "JAVA-DOC-RETURN": "缺少中文 @return 说明。",
@@ -65,6 +70,12 @@ def java_static(root, files, options, output):
             if name in seen:
                 raise ValueError("Java 报告重复记录文件")
             seen.add(name)
+            continue
+        if len(fields) == 2 and fields[1] in reviews:
+            line, rule = fields
+            manual.append(
+                dict(file=name, line=int(line), rule=rule, reason=reviews[rule])
+            )
             continue
         if len(fields) == 3 and fields[1] == "JAVA-SYNTAX":
             message = "Java 语法错误：" + fields.pop()
@@ -84,7 +95,8 @@ def java_static(root, files, options, output):
         status="fail" if issues else "pass",
         files=selected,
         findings=issues,
+        exceptions=manual,
         report=str(report),
-        scope=f"Java {release} 语法、空 catch 和空 if 语句；不解析类型或依赖。"
+        scope=f"Java {release} 语法、空 catch 和空 if 语句，复核数组赋值方向与循环首项返回，不解析类型或依赖。"
         + ("检查公开和受保护方法的中文 Javadoc。" if options.get("javadoc") else ""),
     )

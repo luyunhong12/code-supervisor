@@ -268,3 +268,53 @@ def test_parameter_mode_does_not_require_file_or_returns(project):
     """
     source = "/** Identity.\n * @param {string} name - 用户名称。\n */\nfunction identity(name) {return name;}"
     assert check(project, source, parameters_only=True)["status"] == "pass"
+
+
+def test_precision_review(project, monkeypatch):
+    """带小数的文本可以被舍入为整数，单参数转换后的判断需复核。
+
+    Args:
+        project: 具有已安装依赖的工具目录。
+        monkeypatch: 指向随测试安装的工具依赖。
+    """
+    monkeypatch.setattr("code_supervisor.frontend.TOOL_ROOT", project)
+    tmp_path = project / "app"
+    tmp_path.mkdir()
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web/package.json").write_text("{}")
+    (tmp_path / "web/app.js").write_text(
+        """function parse(s){const n=Number(s);return Number.isFinite(n)?n:NaN;}
+const raw=parse(input);
+Number.isInteger(raw);
+Number.isSafeInteger(Number("9007199254740990.1"));
+Number.isInteger(42);
+"""
+    )
+    row = frontend_docs(tmp_path, {"web/app.js": "javascript"}, {}, tmp_path)
+    assert row["status"] == "fail"
+    assert [r["line"] for r in row["exceptions"]] == [3, 4]
+
+
+def test_precision_delegation(project):
+    """跨函数追踪别名、返回分支和实参，保留递归与局部重绑定边界。
+
+    Args:
+        project: 前端工程目录。
+    """
+    row = check(
+        project,
+        """const parse = s => Number(s);
+function read(s) { const x = parse(s); return valid ? x : NaN; }
+const identity = x => x;
+const y = identity(read(text));
+Number.isSafeInteger(y);
+function shadow(Number){ return Number.isInteger(Number(text)); }
+function recur(a){return recur(a);}
+Number.isInteger(recur(text));
+Number.isInteger(identity(42));
+""",
+    )
+    assert row["status"] == "fail"
+    assert [(r["line"], r["rule"]) for r in row["exceptions"]] == [
+        (5, "JS-INTEGER-PRECISION")
+    ]

@@ -19,10 +19,57 @@
 - `completed` 只统计配置中得到通过或失败结论的检查。错误、工具缺失、未执行、未配置和不适用均单列。`manual_review` 保留需要人工确认的参数位置。
 - `completeness.coverage.configured_checks` 的分母是全部配置检查和自定义命令，包含其他模式的项目，分子是 completed。失败也算完成。`source_files` 的分母是入选及范围外的可识别源码数，不计显式排除、忽略目录和符号链接，分子是入选文件数。分母为零时 percent 为 null。两项都不代表测试行覆盖率或安全程度。
 - `files` 是源码选择器选中的文件。各检查器可能继续缩小范围。`inventory.outside_source` 列出扫描根之外的已识别源码，可能包含第三方代码或示例。
-- `inventory.excluded` 列出跳过的路径，包括符号链接和整个生成目录。工具不进入这些目录逐文件计数。`unclassified` 列出无法按已知类型分类的文件。
+- `inventory.excluded` 列出跳过的路径，包括符号链接和整个生成目录。`inventory.excluded_sources` 单列显式排除、构建产物目录和 vendor 中可识别的源码，不进入依赖缓存、版本库元数据或符号链接。`unclassified` 列出无法按已知类型分类的文件。
 - `inventory.input_hashes` 记录源码、常见配置、构建文件和接口的 SHA-256。显式 exclude 过滤的源码仍可参与快照。检查前后有增删或内容变化时，`changed_inputs` 给出路径，门禁返回 2。两次快照无法发现中途改动后原样恢复的情况。
 
 默认不因候选能力缺少配置而阻断。需要某项检查时在 `[required]` 中按模式列出。额外选项 `--strict-scope` 会在存在范围外源码或配置项未执行时返回 2，包括当前模式没有选择的项目。它不会把所有候选项强制设为必需项。
+
+### 多模块工程的范围和诊断
+
+`build`、`log`、`target`、`install`、`dist`、`coverage` 可能是业务目录。位于 src 之下或由 Git 跟踪的同名路径会进入源码识别。显式 exclude 和符号链接规则仍然生效。没有 Git 索引时，src 外的同名目录仍按产物处理。请同时核对排除清单和源码纳入率。
+
+`diagnostic_summary` 记录原始诊断量、合并数及独立诊断量。前端文档和参数文档的相同诊断按路径、行列、规则、消息、严重度、例外状态及出现序号配对。风险记录中的 `issue_id` 和 `sources` 供定位及追溯，原始分项仍保留各自的诊断和门禁状态。路径及文件名只提供分类线索，`inventory.source_categories` 中的 project 表示未匹配压缩、第三方或生成标记，不能证明源码归属。
+
+前端文档检查按文件就近寻找完整依赖。有前端包清单时，也会尝试使用工具目录已安装的依赖。`manifest.json` 的 `dependencyRoots` 记录选择结果。独立 ESLint 按配置所在目录分组执行，仍需提供可用的项目配置。检查不会下载依赖。
+
+自动生成的 Maven 命令可通过 `java_source` 指明需要预先准备的 Java 源码目录。工具识别 POM 中显式配置的工程内路径，并为声明了生成阶段的插件保留 Maven 生命周期。缺少前置源码时返回执行错误，提示检查候选脚本。候选路径不代表脚本经过审核，下载、校验和转换仍由项目定义。运行项目前应审阅生成的配置。
+
+Java 数组赋值方向、增强 for 循环首项返回类型判断和 JavaScript 浮点转换后的整数校验会产生人工复核提示。请根据接口约定核对混合类型集合、空集合及临界小数等输入。例如 `Number("9007199254740990.1")` 会丢失小数，即使通过安全整数检查也不能证明原始输入是整数。
+
+### 多阶段构建
+
+在已审核的 `[[commands]]` 中声明 `inputs` 后，工具把这些文件复制到本轮工作目录，在副本中按顺序执行 `prepare`、`argv`、`verify`。只在指定 `--run-commands` 时执行。工作目录副本不能限制脚本对主机或网络的访问。每个阶段独立记录日志和时限，失败后停止。下例假设项目已提供准备和验包脚本，所需下载缓存也应列入输入。
+
+```toml
+[[commands]]
+id = "java-build"
+profile = "full"
+inputs = ["pom.xml", "scripts", "downloads/source.tar.gz"]
+prepare = ["{python}", "scripts/prepare.py"]
+java_source = "generated/java"
+argv = ["mvn", "-B", "verify"]
+artifact = "target/app.jar"
+verify = ["{python}", "scripts/verify.py", "target/app.jar"]
+timeout = 180
+finding_codes = []
+```
+
+准备后检查源码目录。构建前拒绝已有产物，构建后要求产物为非空文件，验包前后的 SHA-256 必须一致。具体的来源校验、转换和内容检查由项目脚本实现。
+
+### 业务状态和数值边界
+
+Java 首项返回检查可追踪同类中方法名和参数个数唯一的直接谓词调用。JavaScript 检查可追踪局部常量和简单的单参数转换函数。动态派发、外部调用和业务规则仍需用项目用例验证。
+
+`business-contracts` 的 `assertions` 可加入以下条件。项目运行器需要输出实际状态序列和解析后的整数。
+
+```json
+[
+  {"path":"/states","operator":"transitions","expected":{"initial":"idle","allowed":[["idle","running"],["running","done"]],"terminal":["done"]}},
+  {"path":"/count","operator":"exact_integer","expected":"9007199254740993"}
+]
+```
+
+轨迹须从指定起点开始，每一步都在允许列表中，且到达终态后停止。精确整数条件以十进制字符串声明期望值，拒绝有非零小数部分的期望值。实际结果必须是 JSON 整数，布尔值、字符串或浮点数均不通过。
 
 ## 测试计数和覆盖率
 
@@ -56,7 +103,7 @@ require_usage = true
 
 参数检查一次绑定一个节点的扁平 YAML 和一个 Python 或 C++ 文件。可以指定参数包装函数名。重复 YAML 键、动态参数名或无法解析的源码会导致证据不完整。未覆盖的声明允许使用默认值，不能推断类型的调用会列入人工复核。此检查不推断 launch 参数覆盖或设备约束。
 
-parameters.json 的 usage_lines 记录声明返回值在表达式中被使用、get_parameter 或 get_parameter_or 读取结果被接收及 C++ 输出参数形式的行号。without_usage 列出未见直接使用的声明，默认提示人工核对。示例开启 require_usage，缺少证据时产生 ROS-UNUSED。overridden_defaults 只记录同类型默认值被覆盖的名称。静态证据不能证明值最终被业务逻辑采用，跨文件读取及动态名称需单独核实。
+parameters.json 的 usage_lines 记录声明返回值在表达式中被使用、get_parameter 或 get_parameter_or 读取结果被接收及 C++ 输出参数形式的行号。without_usage 列出未见直接使用的声明，默认提示人工核对。示例开启 require_usage，缺少证据时产生 ROS-UNUSED。C++ 检查可从显式标量模板实参或同一语句块内先声明的局部变量推断类型。例如，若 port 声明为 const int，setting("cpu1_port", port) 会按整数核对 YAML。inferred_types 记录只能确定类型的参数。overridden_defaults 只记录已知具体值且被同类型配置覆盖的默认值。静态证据不能证明值最终被业务逻辑采用，跨文件读取及动态名称需单独核实。
 
 ## 重复验收与发布
 
@@ -160,6 +207,7 @@ limits = { rss_mib = 256, threads = 8, open_fds = 64, cpu_percent = 150 }
 - C++ 支持按类成员声明追踪单层对象、原始指针、std::unique_ptr 和 std::shared_ptr 调用。相同类字段由不同注册点读写时提示 ROS-SHARED，识别同块内先声明的单锁 std::lock_guard 和 std::scoped_lock。仍需核对对象身份、别名、可提前解锁的守卫和实际并发条件。
 - 检查器也关注无显式退出的常量循环、形如 while not ready() 的无参重试以及 Python 未给出时限的直接 wait。已有退出语句不能证明一定终止，条件函数和外部调用可能自带超时。
 - 发现 time.sleep、线程 join、C++ wait 等潜在阻塞时，ROS-BLOCKING 标在实际调用位置。报告列出注册点和逐步调用位置。每个入口按函数及持锁状态保留一条最短路径。请结合等待时限、回调分组和执行器线程数复核。
+- 当同一文件中有 `auto n = std::make_shared<N>(...)` 和 `rclcpp::spin(n)`，且 N 直接公开继承 rclcpp::Node 时，检查器可识别默认互斥组内以 `[this]` 捕获的内联回调。报告结果中的 `serialized_accesses` 按注册点对保留字段、注册序号和 spin 行号。静态成员可能跨实例共享，条件中遮蔽或改写节点变量也会破坏关联，这些情况保留复核。显式指定回调组、执行器不明或第三个注册点仍可能并发时，保留相应的 ROS-SHARED 复核。此判断仅覆盖已关联的回调，不覆盖独立工作线程。
 - 同一 Python 类的不同注册点访问相同 self 字段且至少一方写入时，ROS-SHARED 提醒人工复核。写入包括直接赋值、下标更新和部分容器修改方法。可选的 guard_locks 声明实际使用的锁。两端在 with 或 async with 中持有共同声明锁时不提示该对访问。每个字段只展示首对可疑访问。调度和实例身份仍需人工确认，提示不改变退出码。
 - `ros2-callbacks/callbacks.json` 逐个保存注册点、已展开调用、阻塞路径和未展开调用。结果中的 calls 按注册点与持锁状态统计调用记录，同一位置可能重复计数。未展开项包括外部库和无法唯一关联的目标。语法树不完整时列出 unparsed_files，保留其余文件的分析证据并返回执行错误。动态分派、重载选择、宏、别名和运行期替换可能导致漏报或误报。分析不执行项目代码，不能证明实时性或线程安全。
 

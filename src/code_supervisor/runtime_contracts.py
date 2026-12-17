@@ -1,5 +1,6 @@
 """执行隔离场景并验证动态依赖证据和声明式业务条件。"""
 
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -268,14 +269,73 @@ def json_pointer(value, path):
     return value
 
 
+def validate_transitions(policy):
+    """在运行用例前验证起点、终点和允许的状态边。
+
+    Args:
+        policy: 状态转换契约。
+    """
+    require(
+        isinstance(policy, dict) and set(policy) == {"initial", "terminal", "allowed"},
+        "状态契约须包含 initial、terminal、allowed",
+    )
+    initial = policy["initial"]
+    terminal = names(policy["terminal"], "终态")
+    edges = policy["allowed"]
+    require(
+        isinstance(initial, str)
+        and initial.strip()
+        and terminal
+        and isinstance(edges, list)
+        and edges,
+        "状态契约缺少起点、终点或转换",
+    )
+    graph = {}
+    for edge in edges:
+        require(
+            isinstance(edge, list)
+            and len(edge) == 2
+            and all(isinstance(v, str) and v.strip() for v in edge),
+            "状态边必须为两个非空字符串",
+        )
+        start, end = edge
+        targets = graph.setdefault(start, set())
+        require(
+            start not in terminal and end not in targets,
+            "终态不能继续转换，状态边不得重复",
+        )
+        targets.add(end)
+    reachable = set()
+    pending = [initial]
+    while pending:
+        state = pending.pop()
+        if state not in reachable:
+            reachable.add(state)
+            pending.extend(graph.get(state, ()))
+    require(
+        set(terminal).issubset(reachable) and set(graph).issubset(reachable),
+        "存在不可达的状态",
+    )
+
+
 def condition(actual, operator, expected):
     """计算声明式业务条件，布尔值不冒充数值。
 
     Args:
         actual: 项目本次输出的值。
-        operator: eq、min、max 或 type。
+        operator: 相等、边界、类型、精确整数或状态轨迹条件。
         expected: 契约要求的值或类型名。
     """
+    if operator == "transitions":
+        return (
+            isinstance(actual, list)
+            and bool(actual)
+            and actual[0] == expected["initial"]
+            and actual[-1] in expected["terminal"]
+            and all([a, b] in expected["allowed"] for a, b in zip(actual, actual[1:]))
+        )
+    if operator == "exact_integer":
+        return type(actual) is int and Decimal(expected) == actual
     if operator == "eq":
         return json.dumps(actual, sort_keys=True) == json.dumps(
             expected, sort_keys=True
@@ -353,7 +413,26 @@ def business_contracts(root, files, options, output):
                 "条件路径必须为 JSON Pointer",
             )
             require(not re.search(r"~(?:[^01]|$)", pointer), "JSON Pointer 转义无效")
-            require(operator in {"eq", "min", "max", "type"}, "业务条件运算符无效")
+            require(
+                operator
+                in {"eq", "min", "max", "type", "transitions", "exact_integer"},
+                "业务条件运算符无效",
+            )
+            if operator == "transitions":
+                validate_transitions(expected)
+            if operator == "exact_integer":
+                require(
+                    isinstance(expected, str)
+                    and re.fullmatch(
+                        r"[+-]?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", expected
+                    ),
+                    "精确整数须使用十进制原文",
+                )
+                try:
+                    exact = Decimal(expected)
+                except InvalidOperation as exc:
+                    raise CheckError("十进制原文无效") from exc
+                require(exact == exact.to_integral_value(), "十进制原文包含非零小数")
             require((pointer, operator) not in unique, "业务条件重复")
             unique.add((pointer, operator))
             if operator in {"min", "max"}:

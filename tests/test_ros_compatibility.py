@@ -131,3 +131,53 @@ def test_wrapped_default(tmp_path):
         (1, "a", "active"),
         (1, "b", None),
     ]
+
+
+def test_ros_scalar_types(tmp_path):
+    """分开处理默认值、局部变量类型、模板类型和无法解析的表达式。
+
+    Args:
+        tmp_path: 临时节点目录。
+    """
+    import json
+    from code_supervisor.ros import ros_parameters
+
+    (tmp_path / "n.cpp").write_text("""
+void start() {
+  const int port = read();
+  auto a = setting("a", port);
+  auto b = setting<bool>("b", flag());
+  { const bool port = true; auto c = setting("c", port); }
+  auto d = setting("d", unknown());
+  auto e = setting("e", 2);
+}
+""")
+    (tmp_path / "n.yaml").write_text(
+        "n:\n  ros__parameters: {a: 42, b: true, c: 1, d: 2, e: 4}"
+    )
+    row = ros_parameters(
+        tmp_path,
+        {"n.cpp": "cpp"},
+        dict(source="n.cpp", config="n.yaml", node="n", function="setting"),
+        tmp_path,
+    )
+    assert [item["rule"] for item in row["findings"]] == ["ROS-TYPE"]
+    assert [item["reason"] for item in row["exceptions"]] == ["d 类型需人工确认"]
+    evidence = json.loads((tmp_path / "parameters.json").read_text())
+    assert evidence["inferred_types"] == {"a": "int", "b": "bool", "c": "bool"}
+    assert evidence["overridden_defaults"] == ["e"]
+
+
+def test_unknown_parameter_templates(tmp_path):
+    """容器及未知类型不能退回到默认实参的标量类型。
+
+    Args:
+        tmp_path: 临时节点目录。
+    """
+    from code_supervisor.ros import declarations
+
+    path = tmp_path / "n.cpp"
+    path.write_text(
+        'void f(){ int port=1; setting<std::vector<int>>("a", port); setting<Alias>("b", 1); }'
+    )
+    assert list(declarations(path, "setting", {})) == [(1, "a", None), (1, "b", None)]

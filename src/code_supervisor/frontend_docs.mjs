@@ -6,10 +6,6 @@ import { resolve, extname } from "node:path";
 
 const [manifestPath, reportPath] = process.argv.slice(2);
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-const requireProject = createRequire(resolve(manifest.root, "package.json"));
-const { Linter } = requireProject("eslint");
-const jsdoc = requireProject("eslint-plugin-jsdoc").default;
-const { parse, tokenizers } = requireProject("comment-parser");
 const cn = /[\u4e00-\u9fff]/u;
 
 /**
@@ -18,6 +14,7 @@ const cn = /[\u4e00-\u9fff]/u;
  * @returns {object} AST 访问器集合。
  */
 function create(context) {
+  const { parse, tokenizers } = context.settings.supervisorParser;
   const source = context.sourceCode;
   const paramsOnly = manifest.parametersOnly;
   /**
@@ -256,6 +253,74 @@ function create(context) {
   };
 }
 
+/**
+ * 仅追踪单参数数值转换，保留校验原始十进制文本的人工复核入口。
+ * @param {object} context - ESLint 规则上下文。
+ * @returns {object} 整数判断调用访问器。
+ */
+function integerPrecision(context) {
+  const source = context.sourceCode;
+  /**
+   * 沿词法作用域查找唯一声明。
+   * @param {object} node - 待查询的标识符。
+   * @returns {object|null} 声明节点或空值。
+   */
+  function definition(node) {
+    if (node?.type !== "Identifier") return null;
+    for (let scope = source.getScope(node); scope; scope = scope.upper) {
+      const variable = scope.set.get(node.name);
+      if (variable) return variable.defs.length === 1 ? variable.defs[0].node : null;
+    }
+    return null;
+  }
+  /**
+   * 跟踪同一文件内的局部常量、返回分支和单参数包装调用。
+   * @param {object} node - 实参或初始化表达式。
+   * @param {Set} seen - 当前路径已访问的表达式。
+   * @param {Map} bindings - 包装函数形参与调用实参的对应关系。
+   * @returns {boolean} 存在可追踪的数值转换时为真。
+   */
+  function conversion(node, seen = new Set(), bindings = new Map()) {
+    if (!node || seen.has(node) || seen.size >= 64) return false;
+    const path = new Set(seen).add(node);
+    if (node.type === "Identifier") {
+      const decl = definition(node);
+      if (bindings.has(decl)) return conversion(bindings.get(decl), path, bindings);
+      return decl?.type === "VariableDeclarator" && decl.parent.kind === "const" &&
+        conversion(decl.init, path, bindings);
+    }
+    if (node.type === "ConditionalExpression") {
+      return conversion(node.consequent, path, bindings) || conversion(node.alternate, path, bindings);
+    }
+    if (node.type !== "CallExpression" || node.arguments.length !== 1) return false;
+    if (node.callee.name === "Number" && !definition(node.callee)) {
+      return node.arguments[0].type !== "Literal" || typeof node.arguments[0].value === "string";
+    }
+    const decl = definition(node.callee);
+    const wrapper = decl?.type === "VariableDeclarator" && decl.parent.kind === "const" ? decl.init : decl;
+    if (!wrapper || !["FunctionDeclaration", "ArrowFunctionExpression", "FunctionExpression"].includes(wrapper.type)
+        || wrapper.params.length !== 1 || wrapper.params[0].type !== "Identifier" || wrapper.async || wrapper.generator) return false;
+    const args = new Map(bindings).set(wrapper, node.arguments[0]);
+    if (wrapper.body.type !== "BlockStatement") return conversion(wrapper.body, path, args);
+    return wrapper.body.body.some(statement => statement.type === "ReturnStatement" &&
+      conversion(statement.argument, path, args));
+  }
+  return {
+    /**
+     * 对转换后的整数校验保留复核位置。
+     * @param {object} node - 调用表达式。
+     */
+    CallExpression(node) {
+      if (node.callee.object?.name !== "Number" || definition(node.callee.object) ||
+          !["isInteger", "isSafeInteger"].includes(node.callee.property?.name)) return;
+      const arg = node.arguments[0];
+      if (conversion(arg)) {
+        context.report({node, message: "人工核对整数边界。Number 转换可能把带小数的文本舍入为整数，请在转换前验证原始有效位。"});
+      }
+    },
+  };
+}
+
 const commonRules = {
   "jsdoc/check-param-names": "error",
   "jsdoc/check-property-names": "error",
@@ -294,6 +359,7 @@ const commonRules = {
   "supervisor/chinese-contract": "error",
 };
 const fullRules = {
+  "supervisor/integer-precision": "warn",
   "jsdoc/require-description": "error",
   "jsdoc/require-returns": "error",
   "jsdoc/require-returns-check": "error",
@@ -310,10 +376,14 @@ const fullRules = {
 const results = [];
 for (const file of manifest.files) {
   try {
+    const directory = manifest.dependencyRoots?.[file] ?? manifest.root;
+    const requireProject = createRequire(resolve(directory, "package.json"));
+    const { Linter } = requireProject("eslint");
+    const jsdoc = requireProject("eslint-plugin-jsdoc").default;
     const suffix = extname(file);
     const content = readFileSync(resolve(manifest.root, file), "utf8");
     if ([".ts", ".tsx", ".mts", ".cts"].includes(suffix)) {
-      results.push({file, messages: typescriptDocs(manifest.root, file, content, manifest.parametersOnly)});
+      results.push({file, messages: typescriptDocs(directory, file, content, manifest.parametersOnly)});
       continue;
     }
     if (suffix === ".vue" && /<script\b[^>]*\blang\s*=\s*['"]tsx?['"]/u.test(content)) {
@@ -323,7 +393,7 @@ for (const file of manifest.files) {
       const messages = [];
       for (const block of [descriptor.script, descriptor.scriptSetup].filter(Boolean)) {
         if (block.src || !["ts", "tsx"].includes(block.lang)) throw new Error("Vue TypeScript 文档检查不接受外部或混合语言脚本");
-        messages.push(...typescriptDocs(manifest.root, file + "." + block.lang, block.content,
+        messages.push(...typescriptDocs(directory, file + "." + block.lang, block.content,
           manifest.parametersOnly, block.loc.start.line - 1, /^\s*<!--[\s\S]*?[\u4e00-\u9fff][\s\S]*?-->/u.test(content)));
       }
       results.push({file, messages});
@@ -349,6 +419,7 @@ for (const file of manifest.files) {
             jsdoc,
             supervisor: {
               rules: {
+                "integer-precision": {meta: {schema: [], type: "problem"}, create: integerPrecision},
                 "chinese-contract": {
                   meta: { schema: [], type: "suggestion" },
                   create,
@@ -357,6 +428,7 @@ for (const file of manifest.files) {
             },
           },
           settings: {
+            supervisorParser: requireProject("comment-parser"),
             jsdoc: { mode: "jsdoc", exemptDestructuredRootsFromChecks: false },
           },
           rules: {
