@@ -7,7 +7,7 @@ import java.util.*;
 import javax.lang.model.element.Modifier;
 import javax.tools.*;
 
-/** 从声明中提取字面量映射。遇到无法确定的表达式时停止推断。 */
+/** 从声明和静态常量中提取映射，动态表达式逐项记录。 */
 class SpringIndex {
     private static final Map<String, String> VERBS = Map.of(
         "GetMapping", "GET", "PutMapping", "PUT", "DeleteMapping", "DELETE",
@@ -25,25 +25,107 @@ class SpringIndex {
         return null;
     }
 
-    private static String value(AnnotationTree item, String fallback, String... names) {
-        if (item == null) return fallback;
-        for (var arg : item.getArguments()) {
+    private record Scope(CompilationUnitTree unit, String owner) {}
+    private record Constant(Scope scope, ExpressionTree value) {}
+    private static final Map<String, List<Constant>> constants = new HashMap<>();
+    private static final Map<String, String> resolved = new HashMap<>();
+
+    private static String pkg(CompilationUnitTree unit) {
+        return unit.getPackageName() == null ? "" : unit.getPackageName() + ".";
+    }
+
+    /** 先收集全部选定模块的静态常量，再按声明所在文件解析引用。 */
+    private static void collect(CompilationUnitTree unit, ClassTree type, String owner) {
+        Scope scope = new Scope(unit, owner);
+        for (Tree member : type.getMembers()) {
+            if (member instanceof ClassTree nested) {
+                collect(unit, nested, owner + "." + nested.getSimpleName());
+            }
+            if (!(member instanceof VariableTree field)) continue;
+            Set<Modifier> flags = field.getModifiers().getFlags();
+            if (type.getKind() != Tree.Kind.INTERFACE &&
+                    !(flags.contains(Modifier.STATIC) && flags.contains(Modifier.FINAL))) continue;
+            constants.computeIfAbsent(owner + "." + field.getName(), k -> new ArrayList<>())
+                    .add(new Constant(scope, field.getInitializer()));
+        }
+    }
+
+    private static String target(Scope scope, String name) {
+        String local = scope.owner() + "." + name;
+        if (constants.containsKey(local)) return local;
+        if (constants.containsKey(name)) return name;
+        String first = name.split("[.]", 2)[0];
+        Set<String> explicit = new HashSet<>();
+        Set<String> wild = new HashSet<>();
+        for (ImportTree item : scope.unit().getImports()) {
+            String path = item.getQualifiedIdentifier().toString();
+            if (path.endsWith("." + first)) explicit.add(path + name.substring(first.length()));
+            if (path.endsWith(".*")) wild.add(path.substring(0, path.length() - 1) + name);
+        }
+        if (explicit.size() == 1) return explicit.iterator().next();
+        if (!explicit.isEmpty()) return "";
+        String sibling = pkg(scope.unit()) + name;
+        if (constants.containsKey(sibling)) return sibling;
+        wild.retainAll(constants.keySet());
+        return wild.size() == 1 ? wild.iterator().next() : "";
+    }
+
+    private static String resolve(Scope scope, ExpressionTree expression, Set<String> visiting, int depth) {
+        if (depth > 48 || expression == null) throw new IllegalArgumentException();
+        if (expression instanceof LiteralTree literal && literal.getValue() != null)
+            return literal.getValue().toString();
+        if (expression instanceof ParenthesizedTree group)
+            return resolve(scope, group.getExpression(), visiting, depth + 1);
+        if (expression instanceof BinaryTree bin && bin.getKind() == Tree.Kind.PLUS) {
+            String left = resolve(scope, bin.getLeftOperand(), visiting, depth + 1);
+            String right = resolve(scope, bin.getRightOperand(), visiting, depth + 1);
+            if (left.length() + right.length() > 4096) throw new IllegalArgumentException();
+            return left + right;
+        }
+        if (expression instanceof IdentifierTree || expression instanceof MemberSelectTree) {
+            String key = target(scope, expression.toString());
+            if (resolved.containsKey(key)) return resolved.get(key);
+            List<Constant> entries = constants.get(key);
+            if (entries != null && entries.size() == 1 && visiting.add(key)) {
+                var entry = entries.get(0);
+                String result = resolve(entry.scope(), entry.value(), visiting, depth + 1);
+                visiting.remove(key);
+                resolved.put(key, result);
+                return result;
+            }
+        }
+        throw new IllegalArgumentException();
+    }
+
+    private static List<String> values(Scope scope, AnnotationTree item, String fallback, String... names) {
+        if (item != null) for (var arg : item.getArguments()) {
             String key = arg instanceof AssignmentTree a ? a.getVariable().toString() : "value";
             if (!List.of(names).contains(key)) continue;
             var expression = arg instanceof AssignmentTree a ? a.getExpression() : arg;
-            if (expression instanceof NewArrayTree arr && arr.getInitializers().size() == 1) {
-                expression = arr.getInitializers().get(0);
+            var entries = expression instanceof NewArrayTree arr ? arr.getInitializers() : List.of(expression);
+            Set<String> choices = new LinkedHashSet<>();
+            for (var entry : entries) {
+                if (key.equals("method") && entry.toString().matches("(?:.*[.])?[A-Z]+")) {
+                    choices.add(simple(entry));
+                } else {
+                    try {
+                        choices.add(resolve(scope, entry, new HashSet<>(), 0));
+                    } catch (IllegalArgumentException dynamic) {
+                        if (entries.size() == 1) throw dynamic;
+                        // 标记未解析的数组成员，保留其余可确定的映射。
+                        choices.add(null);
+                    }
+                }
             }
-            if (key.equals("method") && expression.toString().matches("(RequestMethod\\.)?[A-Z]+")) {
-                return simple(expression);
-            }
-            if (expression instanceof LiteralTree literal) {
-                String text = literal.getValue().toString();
-                if (!text.contains("${") && !text.contains("#{")) return text;
-            }
-            throw new IllegalArgumentException("动态注解或多值映射需要人工确认 " + item);
+            if (!choices.isEmpty()) return new ArrayList<>(choices);
         }
-        return fallback;
+        return Collections.singletonList(fallback);
+    }
+
+    private static String value(Scope scope, AnnotationTree item, String fallback, String... names) {
+        var entries = values(scope, item, fallback, names);
+        if (entries.size() != 1 || (entries.get(0) == null && fallback != null)) throw new IllegalArgumentException();
+        return entries.get(0);
     }
 
     private static void emit(PrintWriter out, String... values) {
@@ -82,25 +164,46 @@ class SpringIndex {
                 if (!controller && feign == null) continue;
                 var route = annotation(mods, VERBS.keySet().toArray(String[]::new));
                 if (route == null) continue;
-                var base = annotation(modifiers, "RequestMapping");
-                String path = ("/" + value(feign, "", "path") + "/" + value(base, "", "value","path")
-                        + "/" + value(route, "", "value","path")).replaceAll("/+", "/");
-                String verb = value(route, VERBS.get(simple(route.getAnnotationType())), "method");
-                String service = value(feign, "", "name", "value");
-                var params = new ArrayList<String>();
-                for (var parameter : method.getParameters()) {
-                    var param = annotation(parameter.getModifiers(), "PathVariable", "RequestParam");
-                    if (param == null) continue;
-                    String key = value(param, parameter.getName().toString(), "name","value");
-                    String binding = simple(param.getAnnotationType());
-                    if (binding.equals("RequestParam") && (value(param, "true", "required").equals("false")
-                            || value(param, null, "defaultValue") != null)) binding = "OptionalParam";
-                    params.add(binding + ":" + key + ":" + parameter.getType());
+                try {
+                    var scope = new Scope(unit, qualified);
+                    var base = annotation(modifiers, "RequestMapping");
+                    var bases = values(scope, base, "", "value","path");
+                    var paths = values(scope, route, "", "value","path");
+                    var verbs = values(scope, route, VERBS.get(simple(route.getAnnotationType())), "method");
+                    var inherited = values(scope, base, "*", "method");
+                    boolean partial = false;
+                    for (var alternatives : List.of(bases, paths, verbs, inherited)) {
+                        if (alternatives.contains(null)) {
+                            alternatives.remove(null);
+                            partial = true;
+                        }
+                    }
+                    if (partial) emit(out, file, line, "unresolved", name);
+                    if (verbs.equals(List.of("*"))) verbs = inherited;
+                    String prefix = value(scope, feign, "", "path");
+                    String service = value(scope, feign, "", "name", "value");
+                    if ((long) bases.size() * paths.size() * verbs.size() > 4096) throw new IllegalArgumentException();
+                    var params = new ArrayList<String>();
+                    for (var parameter : method.getParameters()) {
+                        var param = annotation(parameter.getModifiers(), "PathVariable", "RequestParam");
+                        if (param == null) continue;
+                        String key = value(scope, param, parameter.getName().toString(), "name","value");
+                        String binding = simple(param.getAnnotationType());
+                        if (binding.equals("RequestParam") && (value(scope, param, "true", "required").equals("false")
+                                || value(scope, param, null, "defaultValue") != null)) binding = "OptionalParam";
+                        params.add(binding + ":" + key + ":" + parameter.getType());
+                    }
+                    boolean guarded = annotation(mods, "RequiresPermissions", "InnerAuth") != null
+                            || annotation(modifiers, "RequiresPermissions", "InnerAuth") != null;
+                    for (String parent : bases) for (String suffix : paths) for (String verb : verbs) {
+                        String path = "/" + prefix + (parent.isEmpty() ? "" : "/" + parent)
+                                + (suffix.isEmpty() ? "" : "/" + suffix);
+                        emit(out, file, line, feign == null ? "endpoint" : "client", service,
+                                verb, path, String.join(";", params), Boolean.toString(guarded));
+                    }
+                } catch (IllegalArgumentException unresolved) {
+                    emit(out, file, line, "unresolved", name);
                 }
-                boolean guarded = annotation(mods, "RequiresPermissions", "InnerAuth") != null
-                        || annotation(modifiers, "RequiresPermissions", "InnerAuth") != null;
-                emit(out, file, line, feign == null ? "endpoint" : "client", service,
-                        verb, path, String.join(";", params), Boolean.toString(guarded));
             }
         }
         emit(out, file, "1", "done");
@@ -134,7 +237,13 @@ class SpringIndex {
             var task = (JavacTask) compiler.getTask(null, manager, diagnostics,
                     List.of("-proc:none", "--release", args[2]), null, manager.getJavaFileObjectsFromPaths(paths));
             var positions = Trees.instance(task).getSourcePositions();
+            var units = new ArrayList<CompilationUnitTree>();
             for (var unit : task.parse()) {
+                units.add(unit);
+                for (var node : unit.getTypeDecls())
+                    if (node instanceof ClassTree type) collect(unit, type, pkg(unit) + type.getSimpleName());
+            }
+            for (var unit : units) {
                 if (args.length == 4 && args[3].equals("dto")) fields(unit, report);
                 else index(unit, positions, report);
             }

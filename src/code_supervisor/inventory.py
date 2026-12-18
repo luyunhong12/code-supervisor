@@ -3,10 +3,18 @@
 from collections import Counter
 import fnmatch
 import hashlib
+import re
 from operator import itemgetter
 
 from .adapters import REGISTRY, COMMON, OPTIONS
-from .config import CHECKS, AMBIGUOUS, pruned, source_language, tracked_sources
+from .config import (
+    CHECKS,
+    AMBIGUOUS,
+    EXCLUDED,
+    pruned,
+    source_language,
+    tracked_sources,
+)
 
 INPUTS = {
     ".yaml",
@@ -99,8 +107,6 @@ def excluded_files(folder):
     Args:
         folder: 被排除的目录。
     """
-    from .config import EXCLUDED
-
     for path in folder.iterdir():
         if path.is_symlink():
             continue
@@ -111,11 +117,12 @@ def excluded_files(folder):
             yield path
 
 
-def source_category(name):
-    """根据明确的文件命名和路径线索分类，不以分类豁免检查。
+def source_category(name, header=b""):
+    """根据路径、文件命名和上游标识分类，不以分类豁免检查。
 
     Args:
         name: 工程相对路径。
+        header: JavaScript 文件头部字节。
     """
     *parents, filename = name.lower().split("/")
     if set(parents).intersection(
@@ -137,6 +144,26 @@ def source_category(name):
         return "third_party"
     if ".min." in filename or filename.endswith(("-min.js", "-min.mjs")):
         return "minified"
+    if re.search(
+        rb"\bclass\s+(?:GLTFLoader|DRACOLoader|FBXLoader|OBJLoader)\s+extends\s+THREE\.Loader\b"
+        rb"|\bclass\s+(?:OrbitControls|TransformControls)\s+extends\s+THREE\.EventDispatcher\b"
+        rb"|Copyright[^\r\n]*three\.js authors",
+        header,
+    ):
+        return "third_party"
+    if set(parents).intersection(
+        {"public", "static", "three", "threejs", "three.js"}
+    ) and filename in {
+        "three.js",
+        "three.module.js",
+        "gltfloader.js",
+        "dracoloader.js",
+        "fbxloader.js",
+        "objloader.js",
+        "orbitcontrols.js",
+        "transformcontrols.js",
+    }:
+        return "third_party"
     if (
         set(parents).intersection({"generated", "generated-sources", "__generated__"})
         or ".generated." in filename
@@ -157,6 +184,7 @@ def project_inventory(root, cfg, files, output):
     """
     hashes, omitted, excluded, other, packages, builds = {}, [], [], [], [], []
     groups = {}
+    categories = {name: source_category(name) for name in files}
     languages = set(files.values())
     hints = set()
     tracked = tracked_sources(root)
@@ -174,7 +202,9 @@ def project_inventory(root, cfg, files, output):
                 excluded.append(name)
                 if path.is_file() and source_language(path):
                     excluded_sources.append(name)
-                elif path.is_dir() and path.name in AMBIGUOUS | {"vendor"}:
+                elif path.is_dir() and path.name not in EXCLUDED - AMBIGUOUS - {
+                    "vendor"
+                }:
                     excluded_sources.extend(
                         item.relative_to(root).as_posix()
                         for item in excluded_files(path)
@@ -236,10 +266,16 @@ def project_inventory(root, cfg, files, output):
                 hashes[name] = hashlib.sha256(source).hexdigest()
             else:
                 with path.open("rb") as stream:
+                    if (
+                        files.get(name) == "javascript"
+                        and categories[name] == "project"
+                    ):
+                        categories[name] = source_category(name, stream.read(8192))
+                        stream.seek(0)
                     hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return dict(
         languages=sorted(languages),
-        source_categories={name: source_category(name) for name in files},
+        source_categories=categories,
         feature_hints=sorted(hints),
         package_manifests=sorted(packages),
         build_files=sorted(builds),

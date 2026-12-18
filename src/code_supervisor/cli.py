@@ -325,7 +325,7 @@ def write_report(output, report):
     kinds = summary["project_by_kind"]
     lines.extend(
         [
-            f"项目问题 {summary['project_total']} 条（含未归类诊断），功能与质量 {kinds.get('functional',0)} 条，文档规范 {kinds.get('documentation',0)} 条，配置警告 {kinds.get('configuration',0)} 条",
+            f"项目问题 {summary['project_total']} 条（含未归类诊断），功能与质量 {kinds.get('functional',0)} 条，排版格式 {kinds.get('formatting',0)} 条，文档规范 {kinds.get('documentation',0)} 条，配置警告 {kinds.get('configuration',0)} 条",
             f"第三方、压缩和生成代码另计 {summary['external_total']} 条，所有诊断保留原门禁判定。",
             f"全量原始诊断 {summary['raw']} 条，跨检查合并 {summary['duplicates']} 条，全量去重 {summary['unique']} 条",
         ]
@@ -359,8 +359,9 @@ def write_report(output, report):
                 "第三方、压缩及生成代码附录"
                 if risk.get("category") in EXTERNAL_CATEGORIES
                 else (
-                    "文档规范与配置警告"
-                    if risk.get("kind") in {"documentation", "configuration"}
+                    "排版格式、文档规范与配置警告"
+                    if risk.get("kind")
+                    in {"documentation", "configuration", "formatting"}
                     else "检查执行、功能风险与人工复核"
                 )
             )
@@ -551,6 +552,12 @@ def check(args):
         advanced_checks(root, cfg, files, output, args.profile, args.run_commands)
     )
     reconcile_results(cfg, results)
+    for row in results:
+        if row["id"] == "third-party" and row["status"] == "pass":
+            categories = inventory["source_categories"]
+            for path in row["vendor_sources"]:
+                if categories.get(path) == "project":
+                    categories[path] = "third_party"
     required = set(cfg["required"].get(args.profile, []))
     if args.profile in {"stability", "release"}:
         required.update(cfg["required"].get("full", []))

@@ -32,3 +32,13 @@ argv = ["node", "tests/business.mjs", "{request}", "{report}"]
 每次命令读取 `{request}`：`{version:1,case,run_id,input}`，真实调用业务代码后写入 `{report}`：`{version:1,case,run_id,observations}`。工具自行读取 observations 并执行断言，不接受项目自报的通过分数。缺失业务字段产生失败诊断；报告结构、身份或契约不合法产生错误。规范在运行中改变也会拒绝通过。
 
 `architecture` 与 `contract` 文件自动加入报告 policy 哈希；运行程序、其他输入文件和引用配置应纳入 source/policy，便于报告对比。示例见 `examples/contracts-demo`。建议业务负责人维护真实的正常、边界、拒绝及错误场景；未声明业务需求不会自动推断出来。
+
+### 跨模块输出一致性
+
+同一场景下，运行器可以在 observations 中同时记录上游请求和下游接收结果。以下条件核对两端的任务编号，配合 transitions 检查任务状态轨迹。
+
+```json
+{"path":"/dispatch/taskId","operator":"same_as","expected":"/replay/taskId"}
+```
+
+两条 JSON Pointer 必须不同。任一字段缺失或 JSON 类型、值不同都无法通过。两个字段都允许为空时，相同的 null 会通过相等比较。编号必须存在且为整数时，还应对编号使用 type 条件。关联哪个业务实体、允许哪些状态转换由项目定义。

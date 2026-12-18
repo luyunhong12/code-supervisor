@@ -442,7 +442,7 @@ def doctor(language="all", verify=False, project=None):
 
 
 def diagnostic_rows(report):
-    """按位置、规则、消息和出现序号跨文档检查配对，保留原始检查结果。
+    """按位置、规则、消息和出现序号跨关联检查配对，保留原始检查结果。
 
     Args:
         report: 包含原始诊断的报告。
@@ -451,7 +451,8 @@ def diagnostic_rows(report):
     matched = {}
     for row in report["results"]:
         name = row["id"]
-        if name not in {"frontend-docs", "parameter-docs"}:
+        java = name in {"java-spring", "java-http"}
+        if not java and name not in {"frontend-docs", "parameter-docs"}:
             rows.append(row)
             continue
         seen = Counter()
@@ -473,7 +474,7 @@ def diagnostic_rows(report):
                 json.dumps(issue.get("exception"), sort_keys=True),
             )
             seen[key] += 1
-            identity = (*key, seen[key])
+            identity = ("java", *key, seen[key]) if java else (*key, seen[key])
             if identity in matched:
                 matched[identity]["sources"].append(name)
                 continue
@@ -497,6 +498,20 @@ def finding_kind(check, rule):
         check: 检查器名称。
         rule: 具体诊断规则。
     """
+    if (
+        rule == "BLACK-FORMAT"
+        or (
+            check == "ruff"
+            and re.fullmatch(r"E(?:401|402|501|70[1-4])|W[23]\d\d|I00[12]", rule)
+        )
+        or re.fullmatch(
+            r"CHECKSTYLE-(?:Indentation|LineLength|FileTabCharacter|WhitespaceAfter|WhitespaceAround|EmptyLineSeparator|NeedBraces|LeftCurly|RightCurly)Check",
+            rule,
+        )
+    ):
+        return "formatting"
+    if check == "ruff" and re.fullmatch(r"D\d{3}", rule):
+        return "documentation"
     if rule == "ESLINT-CONFIG-WARNING":
         return "configuration"
     if rule.endswith("-PARSE") or rule == "JS-INTEGER-PRECISION":
@@ -633,7 +648,7 @@ def risk_order(item):
     """
     return (
         item.get("category") in EXTERNAL_CATEGORIES,
-        item.get("kind") in {"documentation", "configuration"},
+        item.get("kind") in {"documentation", "configuration", "formatting"},
         item["priority"],
         item["check"],
         item.get("file") or "",

@@ -3,13 +3,14 @@
 import json
 from pathlib import Path
 import re
+from xml.etree.ElementTree import ParseError
 
 import yaml
 
 from .checks import finding
 from .config import inside
 from .process import execute
-from .spring import spring
+from .spring import gateway_config, service_contract, spring
 from .tasks import CheckError, save
 
 
@@ -20,35 +21,50 @@ def routing(root, options):
         root: 工程根目录。
         options: 服务契约路径和工具选项。
     """
-    config = json.loads(inside(root, options["contract"]).read_text())
-    gateway = yaml.safe_load(inside(root, config["gateway"]).read_text())["spring"][
-        "cloud"
-    ]["gateway"]
+    gateway = gateway_config(root, service_contract(root, options))
     if gateway.get("default-filters"):
         raise CheckError("不能静态推断全局过滤器")
     routes = []
     for route in gateway["routes"]:
         predicates = route["predicates"]
-        filters = route.get("filters", [])
-        if len(predicates) != 1 or len(filters) > 1:
+        filters = [
+            item
+            for item in route.get("filters", [])
+            if item not in ("CacheRequestFilter", "ValidateCodeFilter")
+        ]
+        if (
+            len(predicates) != 1
+            or len(filters) > 1
+            or not isinstance(predicates[0], str)
+            or not predicates[0].startswith("Path=")
+            or (filters and not isinstance(filters[0], str))
+        ):
             raise CheckError("仅支持单一 Path 和可选 StripPrefix")
-        path = re.fullmatch(r"Path=(/[\w./-]*)/\*\*", predicates[0])
         strip = re.fullmatch(
             r"StripPrefix=(\d+)", filters[0] if filters else "StripPrefix=0"
         )
-        if not path or not strip or not route["uri"].startswith("lb://"):
-            raise CheckError("不能静态推断网关映射")
-        routes.append((path[1], int(strip[1]), route["uri"][5:]))
+        for entry in dict.fromkeys(predicates[0][5:].split(",")):
+            path = re.fullmatch(r"(/[\w./-]*)/\*\*", entry.strip())
+            if not path or not strip or not route["uri"].startswith("lb://"):
+                raise CheckError("不能静态推断网关映射")
+            routes.append((path[1], int(strip[1]), route["uri"][5:]))
+    if not routes:
+        raise CheckError("网关路由为空")
     return routes
 
 
-def mismatch(call, routes, endpoints):
+class Unresolved(CheckError):
+    """调用已识别，但动态参数无法完成静态核对。"""
+
+
+def mismatch(call, routes, endpoints, *, partial=False):
     """解析网关转发路径并判定服务端匹配是否唯一。
 
     Args:
         call: 前端调用地址、方法和查询参数名。
         routes: 已验证的路径前缀、剥离段数、服务名列表。
         endpoints: 从 Controller 提取的方法签名。
+        partial: Spring 索引是否有未解析项。
     """
     path = call["path"]
     matches = [
@@ -62,14 +78,23 @@ def mismatch(call, routes, endpoints):
     parts = path.split("/")[1 + strip :]
     matches = []
     for endpoint in endpoints:
-        if endpoint["service"] != service or endpoint["verb"] != call["verb"]:
+        if endpoint["service"] != service or endpoint["verb"] not in (
+            call["verb"],
+            "*",
+        ):
             continue
         pattern = endpoint["path"].split("/")[1:]
         if len(parts) == len(pattern) and all(
             a == b or (b and re.fullmatch(r"\{[\w]+\}", a))
             for a, b in zip(pattern, parts)
         ):
-            matches.append(endpoint)
+            rank = (endpoint["path"].count("{"), endpoint["verb"] == "*")
+            matches.append((rank, endpoint))
+    if matches:
+        best = min(rank for rank, _ in matches)
+        matches = [item for rank, item in matches if rank == best]
+    if not matches and partial:
+        raise Unresolved("Spring 索引不完整，无法确定 Controller")
     if len(matches) != 1:
         return f"{service} 未匹配唯一 Controller 方法"
     endpoint = matches[0]
@@ -94,12 +119,22 @@ def mismatch(call, routes, endpoints):
                 or not -limit <= int(value) < limit
             ):
                 return f"路径参数 {key} 无法按 {kind} 绑定"
+    uploads = {
+        item.split(":")[1]
+        for item in endpoint["params"]
+        if item.startswith("RequestParam:")
+        and re.search(r"\bMultipartFile\b", item.split(":")[-1])
+    }
+    if uploads:
+        raise Unresolved("需核对 multipart 表单文件字段 " + ", ".join(sorted(uploads)))
     required = {
         item.split(":")[1]
-        for item in matches[0]["params"]
+        for item in endpoint["params"]
         if item.startswith("RequestParam:")
     }
     missing = required - set(call["params"])
+    if missing and call.get("paramsDynamic"):
+        raise Unresolved("动态查询参数需确认 " + ", ".join(sorted(missing)))
     if missing:
         return "缺少必填查询参数 " + ", ".join(sorted(missing))
     return None
@@ -124,10 +159,36 @@ def http(root, files, options, output):
     )
     if not scripts:
         raise CheckError("前端目录中没有选定的脚本")
-    server = spring(root, files, options, output)
-    if server["status"] != "pass":
-        return server
-    routes = routing(root, options)
+    errors = (
+        ParseError,
+        CheckError,
+        ValueError,
+        OSError,
+        KeyError,
+        TypeError,
+        yaml.YAMLError,
+    )
+    try:
+        server = spring(root, files, options, output)
+    except errors as exc:
+        server = dict(status="error", reason=str(exc))
+    issues = list(server.get("findings", []))
+    incomplete = list(server.get("unparsed", []))
+    if not incomplete and (
+        server["status"] not in {"pass", "fail"} or "endpoints" not in server
+    ):
+        incomplete.append(
+            dict(
+                stage="spring",
+                reason=server.get("reason") or "Spring 索引不完整",
+                log=server.get("log"),
+            )
+        )
+    try:
+        routes = routing(root, options)
+    except errors as exc:
+        incomplete.append(dict(stage="gateway", reason=str(exc)))
+        routes = None
     manifest = save(output, "scripts", scripts)
     report = output / "requests.json"
     result = execute(
@@ -144,16 +205,31 @@ def http(root, files, options, output):
         finding_codes=(),
     )
     if result["status"] != "pass":
-        return result
+        return dict(
+            result, findings=issues, unparsed=incomplete, spring_status=server["status"]
+        )
     records = json.loads(report.read_text())
     if sorted(row["file"] for row in records) != scripts:
         raise CheckError("脚本解析报告漏扫或重复")
-    count = 0
-    issues = []
+    count = checked = dynamic = 0
+    partial = server["status"] == "error" or bool(server.get("unparsed"))
     for row in records:
+        incomplete.extend(
+            dict(item, file=row["file"]) for item in row.get("unparsed", [])
+        )
         for call in row["calls"]:
             count += 1
-            reason = mismatch(call, routes, server["endpoints"])
+            dynamic += bool(call.get("paramsDynamic"))
+            if routes is None or "endpoints" not in server:
+                continue
+            try:
+                reason = mismatch(call, routes, server["endpoints"], partial=partial)
+            except Unresolved as exc:
+                incomplete.append(
+                    dict(file=row["file"], line=call["line"], reason=str(exc))
+                )
+                continue
+            checked += 1
             if reason:
                 issues.append(
                     finding(
@@ -163,12 +239,23 @@ def http(root, files, options, output):
                         f"{call['verb']} {call['path']} {reason}",
                     )
                 )
-    if not count:
+    if not count and not incomplete:
         raise CheckError("未识别到支持的 Axios 或 request 调用")
+    if incomplete:
+        result.update(
+            status="error", reason=f"HTTP 契约未完整核对，{len(incomplete)} 项待确认"
+        )
+    elif issues or server["status"] == "fail":
+        result.update(status="fail")
     return dict(
         result,
-        status="fail" if issues else "pass",
         findings=issues,
         report=str(report),
-        scope=f"核对 {count} 处静态请求的方法、路径和显式必填查询参数。",
+        spring_status=server["status"],
+        unparsed=incomplete,
+        checked_requests=checked,
+        extracted_requests=count,
+        dynamic_params=dynamic,
+        scope=f"从 {count} 处已提取的请求中核对 {checked} 处方法、路径和显式必填查询参数。"
+        f"{dynamic} 处含动态参数。仅按静态网关声明核对，不执行过滤器。",
     )

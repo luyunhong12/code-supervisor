@@ -22,58 +22,263 @@ function require(name) {
   return supervisorRequire(name);
 }
 const ts = require('typescript');
+const files = JSON.parse(readFileSync(manifest, 'utf8'));
+const sources = new Map();
+const records = [];
 
-/**
- * 字符串拼接中的单个变量视作一个动态路径段。
- * @param {object} node - 路径表达式。
- * @returns {string} 静态路径及动态占位符。
- */
-function url(node) {
-  if (ts.isStringLiteralLike(node)) return node.text;
-  if (ts.isTemplateExpression(node)) {
-    return node.head.text + node.templateSpans.map(span => '{}' + span.literal.text).join('');
-  }
-  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    return url(node.left) + url(node.right);
-  }
-  if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) return '{}';
-  throw Error('不能确定 HTTP 地址');
-}
-
-/**
- * 读取不含展开和动态键的请求参数。
- * @param {object} node - 请求对象。
- * @returns {Map} 属性表达式索引。
- */
-function object(node) {
-  if (!node) return new Map();
-  if (!ts.isObjectLiteralExpression(node)) throw Error('动态请求对象需要人工核对');
-  const values = new Map();
-  for (const prop of node.properties) {
-    if (!prop.name?.text || values.has(prop.name.text)) throw Error('请求对象含重复或动态属性');
-    values.set(prop.name.text, prop.initializer ?? prop.name);
-  }
-  return values;
-}
-
-/**
- * 提取一个 Vue 组件或独立脚本中的请求。
- * @param {string} file - 工程内文件路径。
- * @returns {object} 文件名及调用列表。
- */
-function inspect(file) {
+// TypeScript 只能读取清单内已解析的脚本，禁止加载项目插件、声明包和配置文件。
+for (const file of files) {
+  const row = {file, calls: [], unparsed: []};
+  records.push(row);
   let code = readFileSync(file, 'utf8');
   if (file.endsWith('.vue')) {
-    const {descriptor, errors} = require('@vue/compiler-sfc').parse(code, {filename:file, pad:'space'});
-    if (errors.length) throw Error(String(errors[0]));
-    if (descriptor.script?.src || descriptor.scriptSetup?.src) throw Error('外部脚本需要单独核对');
-    code = [descriptor.script, descriptor.scriptSetup].filter(Boolean).map(b => b.content).join('\n');
+    const {descriptor, errors} = require('@vue/compiler-sfc').parse(code, {filename:file});
+    if (errors.length || descriptor.script?.src || descriptor.scriptSetup?.src) {
+      row.unparsed.push({line:1, reason:'Vue 语法错误或外部脚本'});
+      continue;
+    }
+    const blocks = [descriptor.script, descriptor.scriptSetup].filter(Boolean)
+      .sort((a, b) => a.loc.start.offset - b.loc.start.offset);
+    let offset = 0;
+    code = blocks.map(block => {
+      const pad = code.slice(offset, block.loc.start.offset).replace(/[^\n]/g, ' ');
+      offset = block.loc.end.offset;
+      return pad + block.content;
+    }).join(';');
   }
-  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  if (source.parseDiagnostics.length) throw Error(file + ' 脚本解析失败');
-  const calls = [];
+  const name = resolve(file);
+  let source = ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true,
+    file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  if (source.parseDiagnostics.length && /\.(?:[cm]?js|vue)$/.test(file)) {
+    source = ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JSX);
+  }
+  if (source.parseDiagnostics.length) {
+    const line = source.getLineAndCharacterOfPosition(source.parseDiagnostics[0].start ?? 0).line + 1;
+    row.unparsed.push({line, reason:'脚本解析失败'});
+  } else {
+    sources.set(name, source);
+  }
+}
+const program = ts.createProgram([...sources.keys()], {
+  allowJs:true, allowNonTsExtensions:true, noLib:true, types:[],
+  moduleResolution:ts.ModuleResolutionKind.Node10,
+  moduleDetection:ts.ModuleDetectionKind.Force,
+  target:ts.ScriptTarget.Latest,
+}, {
   /**
-   * 识别 Axios 和若依 request 包装调用。
+   * 读取清单内已解析的语法树。
+   * @param {string} name - 待解析的脚本路径。
+   * @returns {object|undefined} 分析用脚本。
+   */
+  getSourceFile: name => sources.get(resolve(name)),
+  /**
+   * 禁用默认标准库。
+   * @returns {string} 空库路径。
+   */
+  getDefaultLibFileName: () => '',
+  /**
+   * 以调用进程的项目目录解析模块。
+   * @returns {string} 工程根目录。
+   */
+  getCurrentDirectory: () => process.cwd(),
+  /**
+   * 保留脚本路径原始大小写。
+   * @param {string} name - 待解析的脚本路径。
+   * @returns {string} 原始路径。
+   */
+  getCanonicalFileName: name => name,
+  /**
+   * 严格区分模块路径大小写。
+   * @returns {boolean} 是否区分大小写。
+   */
+  useCaseSensitiveFileNames: () => true,
+  /**
+   * 使用统一的换行符。
+   * @returns {string} 换行符。
+   */
+  getNewLine: () => '\n',
+  /**
+   * 限制导入解析到清单内文件。
+   * @param {string} name - 待解析的脚本路径。
+   * @returns {boolean} 文件是否在清单内。
+   */
+  fileExists: name => sources.has(resolve(name)),
+  /**
+   * 仅使用清单内已加载的源码。
+   * @param {string} name - 待解析的脚本路径。
+   * @returns {string|undefined} 文件文本。
+   */
+  readFile: name => sources.get(resolve(name))?.text,
+  /**
+   * 只解析语法树，不生成编译产物。
+   */
+  writeFile: () => {},
+});
+const checker = program.getTypeChecker();
+
+/**
+ * 在单个调用内解析常量引用和对象展开，限制循环引用和大规模展开。
+ * @param {object} call - HTTP 调用节点。
+ * @param {string} verb - 快捷方法名。
+ * @returns {object} 调用地址、请求方法及已知参数。
+ */
+function request(call, verb) {
+  let budget = 512;
+
+  /**
+   * 跟随局部常量、相对导入和静态路径表访问。
+   * @param {object} node - 属性值或引用。
+   * @returns {object} 静态表达式或未解析的原节点。
+   */
+  function value(node) {
+    if (--budget < 0) throw Error('请求常量展开超过限制');
+    if (!node) return;
+    if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
+      return value(node.expression);
+    }
+    if (ts.isIdentifier(node)) {
+      let symbol = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
+        ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
+      if (symbol?.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+      const decl = symbol?.valueDeclaration;
+      if (decl && ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) &&
+          (decl.parent.flags & ts.NodeFlags.Const)) return value(decl.initializer);
+    }
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const key = node.name?.text ?? literal(node.argumentExpression);
+      if (key !== undefined) {
+        const prop = object(node.expression).fields.get(key);
+        if (prop) return value(prop);
+      }
+    }
+    return node;
+  }
+
+  /**
+   * 只接受已知字符串和数字字面量。
+   * @param {object} node - 表达式。
+   * @returns {string|undefined} 字面量文本。
+   */
+  function literal(node) {
+    const item = value(node);
+    if (item && (ts.isStringLiteralLike(item) || ts.isNumericLiteral(item))) return item.text;
+  }
+
+  /**
+   * 识别有限数组映射到同名键与固定前缀的路径表，不执行回调。
+   * @param {object} item - Object.fromEntries 调用。
+   * @returns {object|undefined} 确定的键与对应路径。
+   */
+  function pathTable(item) {
+    if (item.expression.getText() !== 'Object.fromEntries') return;
+    const map = item.arguments[0];
+    if (!map || !ts.isCallExpression(map) || map.expression.name?.text !== 'map') return;
+    const list = value(map.expression.expression);
+    const fn = map.arguments[0];
+    if (!list || !ts.isArrayLiteralExpression(list) || !fn || !ts.isArrowFunction(fn)
+        || fn.parameters.length !== 1 || !ts.isArrayLiteralExpression(fn.body)) return;
+    const name = fn.parameters[0].name.text;
+    const [key, path] = fn.body.elements;
+    if (!name || !key || !ts.isIdentifier(key) || key.text !== name ||
+        !path || !ts.isBinaryExpression(path) || path.operatorToken.kind !== ts.SyntaxKind.PlusToken ||
+        !ts.isIdentifier(path.right) || path.right.text !== name) return;
+    const prefix = literal(path.left);
+    if (!prefix?.startsWith('/')) return;
+    const fields = new Map();
+    let dynamic = false;
+    for (const element of list.elements) {
+      const suffix = literal(element);
+      if (suffix === undefined) {
+        dynamic = true;
+      } else {
+        fields.set(suffix, ts.factory.createStringLiteral(prefix + suffix));
+      }
+    }
+    return {fields, dynamic};
+  }
+
+  /**
+   * 依照展开顺序保留确定的属性，后续未知展开可能覆盖之前的属性。
+   * @param {object} node - 配置或参数对象。
+   * @returns {object} 属性索引和是否包含未知键。
+   */
+  function object(node) {
+    const fields = new Map();
+    const item = value(node);
+    if (item && ts.isCallExpression(item)) {
+      const table = pathTable(item);
+      if (table) return table;
+    }
+    if (!item || !ts.isObjectLiteralExpression(item)) return {fields, dynamic:!!node};
+    let dynamic = false;
+    for (const prop of item.properties) {
+      if (ts.isSpreadAssignment(prop)) {
+        const spread = object(prop.expression);
+        if (spread.dynamic) {
+          dynamic = true;
+          fields.clear();
+        }
+        for (const [key, field] of spread.fields) fields.set(key, field);
+      } else {
+        const key = prop.name?.text ?? literal(prop.name?.expression);
+        if (key === undefined) {
+          dynamic = true;
+          fields.clear();
+        } else {
+          fields.set(key, prop.initializer ?? prop.name);
+        }
+      }
+    }
+    return {fields, dynamic};
+  }
+
+  /**
+   * 保留字符串拼接和模板内的未知路径段。
+   * @param {object} node - 地址表达式。
+   * @returns {string} 带占位符的请求路径。
+   */
+  function url(node) {
+    const item = value(node);
+    if (!item) throw Error('缺少请求地址');
+    if (ts.isTemplateExpression(item)) {
+      return item.head.text + item.templateSpans.map(span => url(span.expression) + span.literal.text).join('');
+    }
+    if (ts.isBinaryExpression(item) && item.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      return url(item.left) + url(item.right);
+    }
+    return literal(item) ?? '{}';
+  }
+
+  const args = call.arguments;
+  const first = value(args[0]);
+  const byConfig = !verb && first && ts.isObjectLiteralExpression(first);
+  const index = byConfig ? 0 : ['post','put','patch'].includes(verb) ? 2 : 1;
+  const {fields, dynamic} = object(args[index]);
+  if (dynamic || fields.has('baseURL')) throw Error('请求配置或 baseURL 需要人工核对');
+  const method = verb ?? (fields.has('method') ? literal(fields.get('method')) : 'get');
+  if (!method) throw Error('动态 HTTP 方法');
+  const address = url(byConfig ? fields.get('url') : first).split('#', 1)[0];
+  if (!address.startsWith('/') || address.startsWith('//')) throw Error('需要明确的网关相对路径');
+  const separator = address.indexOf('?');
+  const path = separator < 0 ? address : address.slice(0, separator);
+  const query = separator < 0 ? '' : address.slice(separator + 1);
+  let param = value(fields.get('params'));
+  const searchParams = param && ts.isNewExpression(param) && param.expression.getText() === 'URLSearchParams';
+  if (searchParams) {
+    param = param.arguments?.[0];
+  }
+  const keys = object(param);
+  const names = [...new URLSearchParams(query).keys()];
+  const params = [...new Set([...keys.fields.keys(), ...names.filter(name => !name.includes('{}'))])];
+  const paramsDynamic = keys.dynamic || !!(searchParams && !param) || names.some(name => name.includes('{}'));
+  return {path, verb:method.toUpperCase(), params, paramsDynamic};
+}
+
+for (const row of records) {
+  const source = sources.get(resolve(row.file));
+  if (!source) continue;
+  /**
+   * 逐处提取请求，保留无法解析的位置，继续扫描后续调用。
    * @param {object} node - TypeScript 语法节点。
    */
   function visit(node) {
@@ -81,26 +286,16 @@ function inspect(file) {
       const callee = node.expression.getText(source);
       const match = /^(axios|request)(?:\.(get|post|delete|put|patch|head|options|request))?$/.exec(callee);
       if (match) {
-        const verb = match[2] === 'request' ? undefined : match[2];
-        const config = object(node.arguments[verb ? (['post','put','patch'].includes(verb) ? 2 : 1) : 0]);
-        const method = config.get('method');
-        if (method && !ts.isStringLiteralLike(method)) throw Error('动态 HTTP 方法');
-        const path = url(verb ? node.arguments[0] : config.get('url'));
-        if (!path.startsWith('/') || path.startsWith('//') || config.has('baseURL')) throw Error('需要明确的网关相对路径');
-        const address = path.split('#', 1)[0];
-        const separator = address.indexOf('?');
-        const target = separator < 0 ? address : address.slice(0, separator);
-        const query = separator < 0 ? '' : address.slice(separator + 1);
-        const params = [...object(config.get('params')).keys(), ...new URLSearchParams(query).keys()];
-        calls.push({line:source.getLineAndCharacterOfPosition(node.getStart()).line+1, path:target,
-          verb:(verb ?? method?.text ?? 'get').toUpperCase(), params});
+        const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+        try {
+          row.calls.push({line, ...request(node, match[2] === 'request' ? undefined : match[2])});
+        } catch (error) {
+          row.unparsed.push({line, reason:error.message});
+        }
       }
     }
     ts.forEachChild(node, visit);
   }
   visit(source);
-  return {file,calls};
 }
-
-const files = JSON.parse(readFileSync(manifest, 'utf8'));
-writeFileSync(output, JSON.stringify(files.map(inspect)));
+writeFileSync(output, JSON.stringify(records));

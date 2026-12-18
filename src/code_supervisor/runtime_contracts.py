@@ -415,9 +415,25 @@ def business_contracts(root, files, options, output):
             require(not re.search(r"~(?:[^01]|$)", pointer), "JSON Pointer 转义无效")
             require(
                 operator
-                in {"eq", "min", "max", "type", "transitions", "exact_integer"},
+                in {
+                    "eq",
+                    "same_as",
+                    "min",
+                    "max",
+                    "type",
+                    "transitions",
+                    "exact_integer",
+                },
                 "业务条件运算符无效",
             )
+            if operator == "same_as":
+                require(
+                    isinstance(expected, str)
+                    and expected.startswith("/")
+                    and not re.search(r"~(?:[^01]|$)", expected)
+                    and expected != pointer,
+                    "跨模块比较需要另一条有效的 JSON Pointer",
+                )
             if operator == "transitions":
                 validate_transitions(expected)
             if operator == "exact_integer":
@@ -490,7 +506,12 @@ def business_contracts(root, files, options, output):
         for assertion in case["assertions"]:
             try:
                 actual = json_pointer(data["observations"], assertion["path"])
-                passed = condition(actual, assertion["operator"], assertion["expected"])
+                operator, expected = assertion["operator"], assertion["expected"]
+                if operator == "same_as":
+                    expected = json_pointer(data["observations"], expected)
+                    passed = condition(actual, "eq", expected)
+                else:
+                    passed = condition(actual, operator, expected)
             except (KeyError, IndexError, TypeError):
                 actual, passed = None, False
             results.append(dict(assertion, actual=actual, passed=passed))

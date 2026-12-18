@@ -2,6 +2,7 @@
 
 from graphlib import CycleError, TopologicalSorter
 import re
+import shlex
 
 import yaml
 
@@ -29,6 +30,85 @@ def ports(service):
         if protocol in {"", "tcp"}:
             result.add(int(port))
     return result
+
+
+def proxy_targets(text):
+    """按 Nginx 块作用域展开已知 set 值，只校验代理的协议、主机和端口。
+
+    Args:
+        text: 单文件 Nginx 配置。
+    """
+    scopes = [{}]
+    conditional = [False]
+    targets = []
+    start = 0
+    current_line = 1
+    variable = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+
+    def expand(match):
+        """替换当前作用域中已有的变量，保留未知引用。
+
+        Args:
+            match: 变量名及花括号形式。
+        """
+        nonlocal remaining
+        value = scopes[-1].get(match[1] or match[2], match[0])
+        remaining -= len(value)
+        if remaining < 0:
+            raise CheckError("Nginx 变量展开过长")
+        return value
+
+    text = re.sub(r"""("[^"\n]*"|'[^'\n]*')|#[^\n]*""", r"\1", text)
+    for token in re.finditer(r"""\$\{\w+\}|"[^"\n]*"|'[^'\n]*'|[{};]""", text):
+        if token[0] not in ("{", "}", ";"):
+            continue
+        raw = text[start : token.start()]
+        command = raw.lstrip()
+        line = current_line + raw.count("\n", 0, len(raw) - len(command))
+        current_line += raw.count("\n")
+        start = token.end()
+        if token[0] == "}":
+            if len(scopes) == 1 or command:
+                raise CheckError("Nginx 配置边界不完整")
+            scopes.pop()
+            conditional.pop()
+            continue
+        if not command:
+            continue
+        kind = command.split()[0]
+        if kind in {"include", "upstream"}:
+            raise CheckError("需要自包含且直接指向服务的 proxy_pass 配置")
+        if token[0] == "{":
+            scopes.append(scopes[-1].copy())
+            conditional.append(kind == "if")
+            continue
+        if kind not in {"set", "proxy_pass"}:
+            continue
+        try:
+            parts = shlex.split(command)
+        except ValueError as exc:
+            raise CheckError("Nginx 代理配置引号无效") from exc
+        remaining = 8192
+        if kind == "set":
+            if len(parts) != 3 or not re.fullmatch(r"\$\w+", parts[1]):
+                raise CheckError("Nginx set 声明不完整")
+            key = parts[1][1:]
+            if conditional[-1]:
+                scopes[-2].pop(key, None)
+            scopes[-1][key] = variable.sub(expand, parts[2])
+            if len(scopes[-1][key]) > 8192:
+                raise CheckError("Nginx 变量展开过长")
+        else:
+            if len(parts) != 2:
+                raise CheckError("Nginx 代理地址无效")
+            value = variable.sub(expand, parts[1])
+            value = re.sub(
+                r"\$(?:request_uri|uri|\{request_uri\}|\{uri\})$", "/", value
+            )
+            targets.append((line, value))
+    if len(scopes) != 1 or text[start:].strip() or not targets:
+        raise CheckError("需要自包含且直接指向服务的 proxy_pass 配置")
+    return targets
 
 
 def compose(root, files, options, output):
@@ -98,23 +178,13 @@ def compose(root, files, options, output):
             finding(path, 1, "COMPOSE-CYCLE", "循环依赖 " + " → ".join(exc.args[1]))
         )
     text = inside(root, nginx).read_text(encoding="utf-8")
-    text = re.sub(r"#[^\n]*", "", text)
-    targets = list(re.finditer(r"\bproxy_pass\s+([^;]+);", text))
-    if (
-        not targets
-        or len(targets) != len(re.findall(r"\bproxy_pass\b", text))
-        or re.search(r"\b(include|upstream)\s", text)
-    ):
-        raise CheckError("需要自包含且直接指向服务的 proxy_pass 配置")
-    for item in targets:
-        match = re.fullmatch(
-            r"(https?)://([\w.-]+)(?::(\d+))?(?:/\S*)?", item[1].strip()
-        )
+    targets = proxy_targets(text)
+    for line, address in targets:
+        match = re.fullmatch(r"(https?)://([\w.-]+)(?::(\d+))?(?:/\S*)?", address)
         if not match:
             raise CheckError("仅支持指向 Compose 服务的静态 HTTP 代理")
         scheme, name, port = match.groups()
         target = int(port or (443 if scheme == "https" else 80))
-        line = text.count("\n", 0, item.start()) + 1
         if name not in services:
             issues.append(
                 finding(nginx, line, "PROXY-SERVICE", f"代理目标 {name} 不在服务清单内")

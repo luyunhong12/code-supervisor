@@ -4,7 +4,9 @@ import ast
 from collections import Counter
 import importlib.util
 import json
+from itertools import islice
 import re
+from pathlib import Path
 
 from packaging.utils import canonicalize_name
 from packaging.version import Version
@@ -12,6 +14,17 @@ from packaging.version import Version
 from .checks import finding
 from .config import inside, walk
 from .tasks import CheckError, run, save, selected_files, tool
+
+
+def diagnostic_path(root, filename):
+    """统一 Python 工具输出中的路径，保留工程外文件的绝对位置。
+
+    Args:
+        root: 工程根目录。
+        filename: 工具报告的文件名。
+    """
+    path = (root / Path(filename)).resolve()
+    return path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
 
 
 def pyright(root, files, options, output):
@@ -36,7 +49,7 @@ def pyright(root, files, options, output):
         raise CheckError("Pyright 没有分析文件")
     issues = [
         finding(
-            item["file"],
+            diagnostic_path(root, item["file"]),
             item["range"]["start"]["line"] + 1,
             item.get("rule", "PYRIGHT"),
             item["message"],
@@ -176,7 +189,10 @@ def security(root, files, options, output):
         raise CheckError(f'Bandit 有扫描错误：{data["errors"]}')
     issues = [
         finding(
-            item["filename"], item["line_number"], item["test_id"], item["issue_text"]
+            diagnostic_path(root, item["filename"]),
+            item["line_number"],
+            item["test_id"],
+            item["issue_text"],
         )
         for item in data["results"]
     ]
@@ -188,6 +204,155 @@ def security(root, files, options, output):
     )
 
 
+def file_hexdigest(call):
+    """仅认可实际读取文件内容计算的 SHA 校验值。
+
+    Args:
+        call: 比较式一侧的 Python 表达式。
+    """
+    if (
+        not isinstance(call, ast.Call)
+        or not isinstance(call.func, ast.Attribute)
+        or call.func.attr != "hexdigest"
+    ):
+        return False
+    digest = call.func.value
+    if (
+        not isinstance(digest, ast.Call)
+        or len(digest.args) != 1
+        or ast.unparse(digest.func) not in {"hashlib.sha256", "hashlib.sha512"}
+    ):
+        return False
+    data = digest.args[0]
+    return (
+        isinstance(data, ast.Call)
+        and isinstance(data.func, ast.Attribute)
+        and data.func.attr in {"read", "read_bytes"}
+    )
+
+
+def python_digests(source):
+    """定位直接校验或在文件清单中逐项校验的 Python 摘要。
+
+    Args:
+        source: 完整 Python 文本。
+    """
+    try:
+        tree = ast.parse(source)
+    except (ValueError, SyntaxError):
+        return set()
+    found = set()
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, ast.Compare)
+            or len(node.ops) != 1
+            or not isinstance(node.ops[0], (ast.Eq, ast.NotEq))
+        ):
+            continue
+        left, right = node.left, node.comparators[0]
+        if file_hexdigest(left):
+            expected = right
+        elif file_hexdigest(right):
+            expected = left
+        else:
+            continue
+        if isinstance(expected, ast.Constant):
+            found.add((expected.lineno, expected.value))
+        elif isinstance(expected, ast.Name) and expected.id.lower() in {
+            "sha256",
+            "sha512",
+            "digest",
+            "checksum",
+        }:
+            found.update(loop_digests(tree, expected))
+    return found
+
+
+def loop_digests(tree, expected):
+    """仅提取摘要变量对应的元组列，保留其他字段的凭据候选。
+
+    Args:
+        tree: 模块语法树。
+        expected: 摘要比较使用的变量。
+    """
+    for loop in ast.walk(tree):
+        if (
+            not isinstance(loop, ast.For)
+            or not isinstance(loop.iter, (ast.List, ast.Tuple))
+            or not isinstance(loop.target, ast.Tuple)
+            or expected not in ast.walk(loop)
+        ):
+            continue
+        for i, target in enumerate(loop.target.elts):
+            if not isinstance(target, ast.Name) or target.id != expected.id:
+                continue
+            for row in loop.iter.elts:
+                if (
+                    isinstance(row, (ast.Tuple, ast.List))
+                    and len(row.elts) > i
+                    and isinstance(row.elts[i], ast.Constant)
+                ):
+                    yield row.elts[i].lineno, row.elts[i].value
+
+
+def credential_candidates(path, limit):
+    """大 SQL 按完整行读取并保留检测插件的前后五行上下文。
+
+    Args:
+        path: 待检查文件路径。
+        limit: 常规文件大小上限和 SQL 分批读取提示。
+    """
+    from detect_secrets.core.scan import _process_line_based_plugins, scan_file
+
+    if path.stat().st_size <= limit:
+        source = path.read_text(encoding="utf-8")
+        lines = source.splitlines()
+        digests = None
+        for secret in scan_file(str(path)):
+            number = secret.line_number
+            if digests is None:
+                digests = python_digests(source) if path.suffix == ".py" else set()
+            line = lines[number - 1] if 0 < number <= len(lines) else ""
+            value = secret.secret_value
+            checksum = (
+                secret.type == "Hex High Entropy String"
+                and len(value) in {64, 128}
+                and not re.search(
+                    r"passw|token|secret|credential|api[_-]?key", line, re.I
+                )
+                and (
+                    (number, value) in digests
+                    or re.fullmatch(
+                        r"""\s*["']?(?:[\w.-]+[_-])?(?:sha256|sha512|checksum)["']?\s*[:=]\s*["']?(?:sha(?:256|512):)?"""
+                        + re.escape(value)
+                        + r"""["']?\s*[,;]?\s*""",
+                        line,
+                        re.I,
+                    )
+                    is not None
+                )
+            )
+            yield number, secret.type, checksum
+        return
+
+    with path.open(encoding="utf-8") as stream:
+        offset = 0
+        before = []
+        current = stream.readlines(limit)
+        while current:
+            after = list(islice(stream, 5))
+            lines = before + current + after[:5]
+            for secret in _process_line_based_plugins(
+                list(enumerate(lines, 1)), str(path)
+            ):
+                position = secret.line_number - len(before)
+                if 0 < position <= len(current):
+                    yield offset + position, secret.type, False
+            offset += len(current)
+            before = (before + current)[-5:]
+            current = after + stream.readlines(limit)
+
+
 def secrets(root, files, options, output):
     """本地扫描指定文本范围中的凭据，报告仅保存类型与位置，不保存密钥值。
 
@@ -197,13 +362,16 @@ def secrets(root, files, options, output):
         options: 当前检查器的配置项，使用其声明的默认值补齐可选项。
         output: 本次检查的独立输出目录，调用前应已创建。
     """
-    from detect_secrets import SecretsCollection
     from detect_secrets.settings import default_settings
 
     paths = options.get("paths")
     if not paths:
         raise CheckError("secrets 须明确 paths，建议包含源码、配置和工作流")
-    collection = SecretsCollection()
+    limit = options.get("max_bytes", 1048576)
+    issues = []
+    checksums = []
+    streamed = []
+    seen = set()
     scanned = []
     skipped = []
     with default_settings() as settings:
@@ -215,32 +383,46 @@ def secrets(root, files, options, output):
             for path in [base] if base.is_file() else walk(base):
                 if path.is_symlink():
                     continue
-                if path.stat().st_size > options.get("max_bytes", 1048576):
-                    skipped.append(str(path.relative_to(root)))
+                relative = path.relative_to(root).as_posix()
+                if relative in seen:
+                    continue
+                seen.add(relative)
+                large = path.stat().st_size > limit
+                if large and path.suffix.lower() != ".sql":
+                    skipped.append(relative)
                     continue
                 try:
-                    path.read_text(encoding="utf-8")
+                    for number, kind, checksum in credential_candidates(path, limit):
+                        if checksum:
+                            checksums.append(
+                                dict(file=relative, line=number, reason="校验摘要")
+                            )
+                        else:
+                            issues.append(
+                                finding(
+                                    relative,
+                                    number,
+                                    "SECRET",
+                                    f"疑似凭据类型：{kind}；值已隐藏",
+                                )
+                            )
                 except UnicodeError:
+                    if path.suffix.lower() == ".sql":
+                        skipped.append(relative)
                     continue
-                collection.scan_file(str(path))
-                scanned.append(str(path.relative_to(root)))
-    issues = [
-        finding(
-            secret.filename,
-            secret.line_number,
-            "SECRET",
-            f"疑似凭据类型：{secret.type}；值已隐藏",
-        )
-        for _, secret in collection
-    ]
+                scanned.append(relative)
+                if large:
+                    streamed.append(relative)
     if not scanned:
         raise CheckError("凭据扫描没有文本输入")
     return dict(
         status="error" if skipped else "fail" if issues else "pass",
         findings=issues,
         scanned=scanned,
+        streamed=streamed,
+        checksums=checksums,
         skipped=skipped,
-        reason="有超出大小限制的文件未扫描" if skipped else "",
+        reason="文件过大或 SQL 编码无效，扫描未完成" if skipped else "",
         scope="当前文本工作区，不扫描 Git 历史；可能有误报或漏报",
     )
 

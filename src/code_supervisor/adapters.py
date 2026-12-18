@@ -249,7 +249,8 @@ def validate_settings(settings):
         ):
             raise ValueError("frontend 需要工程内目录")
         if name in {"java-spring", "java-http"} and (
-            not isinstance(options.get("contract"), str) or not options["contract"]
+            not isinstance(options.get("contract"), (str, dict))
+            or not options["contract"]
         ):
             raise ValueError(f"{name} 需要 contract 服务清单")
         if name == "java-vulnerabilities" and not options.get("public_groups"):

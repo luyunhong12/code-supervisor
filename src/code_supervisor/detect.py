@@ -5,9 +5,112 @@ import re
 from pathlib import Path
 from xml.etree import ElementTree
 import tomlkit
+import yaml
 from .config import walk, source_language
 from .java.project import java_release
 from .inventory import JAVA_BUILD, source_category
+
+
+def infrastructure(root, doc):
+    """从工程内明确的服务和资源文件生成可审阅的深度检查配置。
+
+    Args:
+        root: 源码根目录。
+        doc: 待补充的配置草稿。
+    """
+    from .compose_links import proxy_targets
+    from .spring import gateway_document
+    from .tasks import CheckError
+
+    services, gateways, mappers, models, proxies = {}, [], [], [], []
+    paths = {path.relative_to(root).as_posix(): path for path in walk(root)}
+    for name, path in paths.items():
+        if path.suffix.lower() in {".glb", ".gltf"}:
+            models.append(name)
+        if (
+            path.name.endswith("Mapper.xml")
+            and "resources" in path.parts
+            and "<mapper " in path.read_text(errors="replace")
+        ):
+            mappers.append(name)
+        if path.suffix.lower() not in {".yaml", ".yml", ".sql"}:
+            continue
+        if path.suffix.lower() == ".sql" and "config" not in path.stem.lower():
+            continue
+        try:
+            data = gateway_document(path)
+        except (CheckError, yaml.YAMLError, UnicodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if path.stem in {"compose", "docker-compose"} and isinstance(
+            data.get("services"), dict
+        ):
+            for proxy, service in data["services"].items():
+                if not isinstance(service, dict) or not isinstance(
+                    service.get("volumes"), list
+                ):
+                    continue
+                for mount in service["volumes"]:
+                    if not isinstance(mount, str):
+                        continue
+                    local, _, target = mount.partition(":")
+                    nginx = (Path(name).parent / local).as_posix()
+                    if (
+                        nginx in paths
+                        and target.startswith("/etc/nginx/")
+                        and nginx.endswith(".conf")
+                    ):
+                        try:
+                            proxy_targets(paths[nginx].read_text())
+                        except (CheckError, ValueError):
+                            doc.add(
+                                tomlkit.comment(
+                                    f"请人工核对代理配置 {nginx}，未能完整解析"
+                                )
+                            )
+                        else:
+                            proxies.append(dict(compose=name, nginx=nginx, proxy=proxy))
+        spring = data.get("spring")
+        if not isinstance(spring, dict):
+            continue
+        app = spring.get("application")
+        if (
+            path.stem == "application"
+            and path.parts[-4:-1] == ("src", "main", "resources")
+            and isinstance(app, dict)
+            and app.get("name")
+        ):
+            services[path.parents[3].relative_to(root).as_posix()] = name
+        cloud = spring.get("cloud")
+        if (
+            isinstance(cloud, dict)
+            and isinstance(cloud.get("gateway"), dict)
+            and cloud["gateway"].get("routes")
+        ):
+            gateways.append(name)
+    additions = {}
+    if models:
+        additions["twin-assets"] = {"paths": sorted(models)}
+    if len(proxies) == 1:
+        additions["compose-links"] = proxies[0]
+    if services and "java-static" in doc["checks"]:
+        contract = {"services": services, "mappers": sorted(mappers)}
+        if len(gateways) == 1:
+            contract["gateway"] = gateways[0]
+        elif len(gateways) > 1:
+            doc.add(tomlkit.comment("存在多个网关配置，请选择部署环境后配置 java-http"))
+        settings = {
+            "contract": contract,
+            "release": doc["settings"]["java-static"]["release"],
+        }
+        additions["java-spring"] = settings
+        if "gateway" in contract and "frontend-docs" in doc["checks"]:
+            additions["java-http"] = {**settings, "frontend": "."}
+    for check, settings in additions.items():
+        doc["checks"].append(check)
+        doc["settings"][check] = settings
+        doc["required"]["deep"].append(check)
 
 
 def draft(root):
@@ -113,6 +216,7 @@ def draft(root):
     add_test_commands(root, doc)
     if manifests:
         doc["settings"]["ros2-packages"] = {"paths": manifests}
+    infrastructure(root, doc)
     return tomlkit.dumps(doc)
 
 
@@ -306,6 +410,7 @@ def java_template(root):
     doc["settings"] = {}
     doc["required"] = {}
     add_java_settings(root, doc)
+    infrastructure(root, doc)
     return tomlkit.dumps(doc)
 
 

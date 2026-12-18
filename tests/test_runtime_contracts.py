@@ -975,3 +975,37 @@ def test_invalid_transition_policy(edges):
         runtime.validate_transitions(
             dict(initial="idle", terminal=["done"], allowed=edges)
         )
+
+
+@pytest.mark.parametrize(
+    "received,passed", [(1, True), (True, False), (1.0, False), (None, False)]
+)
+def test_cross_module_observations(business, received, passed):
+    """跨模块同一业务标识须存在且 JSON 类型一致。
+
+    Args:
+        business: 隔离场景。
+        received: 下游实际接收的值，为空时模拟字段缺失。
+        passed: 是否应当通过。
+    """
+    path = business / "contract.json"
+    case = json.loads(path.read_text())["cases"][0]
+    case["input"] = {
+        "sent": {"id": 1},
+        "received": {} if received is None else {"id": received},
+    }
+    assertion = dict(
+        path="/stock/received/id", operator="same_as", expected="/stock/sent/id"
+    )
+    case["assertions"] = [assertion]
+    path.write_text(json.dumps(dict(version=1, cases=[case])))
+    result = runtime.business_contracts(
+        business, {"runner.py": "python"}, business_options(), business / "out"
+    )
+    assert result["status"] == ("pass" if passed else "fail")
+    assertion["expected"] = assertion["path"]
+    path.write_text(json.dumps(dict(version=1, cases=[case])))
+    with pytest.raises(runtime.CheckError, match="跨模块"):
+        runtime.business_contracts(
+            business, {"runner.py": "python"}, business_options(), business / "out"
+        )

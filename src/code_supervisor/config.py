@@ -165,6 +165,27 @@ def load(root, config_path):
         ("compose-links", "nginx"),
     ]:
         value = cfg["settings"].get(name, {}).get(key)
+        if name in {"java-spring", "java-http"} and isinstance(value, dict):
+            services = value.get("services")
+            mappers = value.get("mappers", [])
+            if (
+                not isinstance(services, dict)
+                or not services
+                or not isinstance(mappers, list)
+            ):
+                raise ValueError("内联服务清单需要 services 映射和有效的 mappers 列表")
+            for folder in services:
+                if not inside(root, folder).is_dir():
+                    raise ValueError(f"服务目录不存在 {folder}")
+            paths = [*services.values(), *mappers]
+            if "gateway" in value or name == "java-http":
+                paths.append(value.get("gateway"))
+            for path in paths:
+                if not isinstance(path, str) or not inside(root, path).is_file():
+                    raise ValueError(f"服务清单文件不存在 {path}")
+                if path not in cfg["policy"]:
+                    cfg["policy"].append(path)
+            continue
         if value is not None:
             if not inside(root, value).is_file():
                 raise ValueError(f"{name} 规范文件不存在：{value}")
@@ -305,11 +326,34 @@ def pruned(root, path, tracked, excluded=EXCLUDED):
             continue
         if part not in AMBIGUOUS:
             return True
-        if "src" in parts[:i]:
+        if root.name == "src" or "src" in parts[:i]:
+            continue
+        if part == "build" and build_source(root.joinpath(*parts[:i]), parts[i + 1 :]):
             continue
         if path not in tracked:
             return True
     return False
+
+
+def build_source(module, tail):
+    """识别无 Git 索引副本中的前端构建入口和源码树。
+
+    Args:
+        module: build 所在的模块目录。
+        tail: build 之后的路径分量。
+    """
+    if not tail:
+        return (module / "package.json").is_file() or (module / "build/src").is_dir()
+    if tail[0] == "src":
+        return True
+    if len(tail) != 1 or not (module / "package.json").is_file():
+        return False
+    entry = Path(tail[0])
+    return entry.suffix in JS_SUFFIXES and (
+        entry.stem in {"index", "build", "dev-server", "utils", "check-versions"}
+        or entry.stem.startswith(("webpack.", "vite.config"))
+        or entry.suffix in {".vue", ".tsx", ".jsx"}
+    )
 
 
 def discover(root, cfg):
