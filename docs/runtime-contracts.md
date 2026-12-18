@@ -42,3 +42,13 @@ argv = ["node", "tests/business.mjs", "{request}", "{report}"]
 ```
 
 两条 JSON Pointer 必须不同。任一字段缺失或 JSON 类型、值不同都无法通过。两个字段都允许为空时，相同的 null 会通过相等比较。编号必须存在且为整数时，还应对编号使用 type 条件。关联哪个业务实体、允许哪些状态转换由项目定义。
+
+### 按编号核对批量记录
+
+若上游派发和下游回放的任务顺序可能不同，可使用以下条件。
+
+```json
+{"path":"/replay/tasks","operator":"same_records","expected":{"path":"/dispatch/tasks","key":"taskId","fields":["state","quantity"]}}
+```
+
+两端都应提供非空记录数组。每条记录的 taskId 必须是整数或非空字符串，且在各自数组内唯一。工具先确认两端任务编号集合相同，再逐项比较 state 和 quantity 的 JSON 类型和值。缺失、重复或多出的编号以及缺少比较字段都会导致失败。该条件只核对声明的字段。若顺序属于业务约束，请另行使用 same_as 核对有序数组。

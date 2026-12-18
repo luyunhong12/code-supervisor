@@ -135,6 +135,8 @@ def load(root, config_path):
     ids = set()
     for item in commands:
         validate_command(item, ids)
+        if "cwd" in item and not inside(root, item["cwd"]).is_dir():
+            raise ValueError("测试工作目录不存在")
         for path in [
             *item.get("inputs", []),
             *([item["artifact"]] if "artifact" in item else []),
@@ -161,11 +163,16 @@ def load(root, config_path):
         ("business-contracts", "contract"),
         ("java-spring", "contract"),
         ("java-http", "contract"),
+        ("java-http", "nginx"),
         ("compose-links", "compose"),
         ("compose-links", "nginx"),
     ]:
         value = cfg["settings"].get(name, {}).get(key)
-        if name in {"java-spring", "java-http"} and isinstance(value, dict):
+        if (
+            key == "contract"
+            and name in {"java-spring", "java-http"}
+            and isinstance(value, dict)
+        ):
             services = value.get("services")
             mappers = value.get("mappers", [])
             if (
@@ -213,6 +220,7 @@ def validate_command(item, ids):
         "finding_codes",
         "java_source",
         "test_format",
+        "cwd",
         "inputs",
         "prepare",
         "verify",
@@ -238,6 +246,17 @@ def validate_command(item, ids):
             or not all(isinstance(a, str) and a and "\0" not in a for a in argv)
         ):
             raise ValueError(f"{name}: {key} 必须是非空字符串数组")
+    if "cwd" in item:
+        folder = item["cwd"]
+        if (
+            not isinstance(folder, str)
+            or not folder.strip()
+            or Path(folder).is_absolute()
+            or ".." in Path(folder).parts
+            or "test_format" not in item
+            or "inputs" in item
+        ):
+            raise ValueError("cwd 仅支持工程内的测试子目录")
     if "test_format" in item and (
         item["test_format"] not in ("unittest", "node-tap")
         or any("{junit}" in arg for arg in item["argv"])

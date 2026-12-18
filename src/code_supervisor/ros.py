@@ -378,8 +378,10 @@ def parameter_map(mapping):
     stack = [("", mapping)]
     while stack:
         prefix, group = stack.pop()
-        if not isinstance(group, dict) or not group or id(group) in seen:
-            raise CheckError("参数组为空、无效或包含重复映射引用")
+        if id(group) in seen:
+            raise CheckError("参数组包含重复映射引用")
+        if not isinstance(group, dict) or not group:
+            raise CheckError("参数组为空或无效")
         seen.add(id(group))
         for key, value in group.items():
             if not isinstance(key, str) or any(

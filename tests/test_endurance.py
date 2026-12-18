@@ -86,6 +86,11 @@ def test_failed_round(tmp_path, monkeypatch):
     session = DRIVER["Session"](tmp_path, "smoke")
     session.record("resident", session.start, True, {})
     monkeypatch.setattr(session, "tick", str)
+    from unittest.mock import Mock
+
+    clock = Mock(wraps=session.run.__globals__["time"])
+    clock.sleep.side_effect = AssertionError("冒烟测试不应进入定时等待")
+    monkeypatch.setitem(session.run.__globals__, "time", clock)
 
     def simulate(name, argv):
         """模拟只有环境检查失败。
@@ -156,6 +161,7 @@ def test_full_clock(tmp_path, monkeypatch):
     session = DRIVER["Session"](tmp_path, "start")
     monkeypatch.setattr(session, "tick", str)
     session.record("resident", 0, True, {})
+    starts = {}
 
     def task(name, argv):
         """执行一次模拟验收。
@@ -164,6 +170,7 @@ def test_full_clock(tmp_path, monkeypatch):
             name: 任务标识。
             argv: 参数列表。
         """
+        starts.setdefault(session.rounds, state["now"])
         session.record(name, state["now"], True, argv)
         advance(1)
 
@@ -171,6 +178,10 @@ def test_full_clock(tmp_path, monkeypatch):
     assert session.run() == 0
     assert 86400 <= state["now"] < 86402
     assert session.rounds == 48
+    assert starts[0] == 0
+    assert all(
+        0 <= stamp - round_number * 1800 < 2 for round_number, stamp in starts.items()
+    )
     assert session.counts["self"] == 24 and session.counts["release"] == 4
 
 

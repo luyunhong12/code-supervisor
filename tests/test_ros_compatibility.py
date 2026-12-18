@@ -103,6 +103,7 @@ def test_conflicting_parameters():
     """展开不能静默覆盖同名路径或无限递归。"""
     from code_supervisor.ros import parameter_map
 
+    assert parameter_map({"link": {"port": 1}}) == {"link.port": 1}
     loop = {}
     loop["link"] = loop
     for value in (

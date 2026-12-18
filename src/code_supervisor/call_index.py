@@ -528,14 +528,15 @@ class CppIndex:
         if name.startswith("::"):
             scope = ""
             name = name[2:]
-        while True:
-            full = "::".join(filter(None, [scope, name]))
+        parts = scope.split("::") if scope else []
+        for length in range(len(parts), -1, -1):
+            full = "::".join([*parts[:length], name])
             matches = self.functions.get(full, [])
             if matches:
                 return matches[0] if len(matches) == 1 else None
-            if not scope or target.startswith("this->"):
-                return None
-            scope = scope.rpartition("::")[0]
+            if target.startswith("this->"):
+                break
+        return None
 
     def callbacks(self):
         """返回内联或具名回调实现。"""

@@ -173,7 +173,7 @@ def run_build(root, item, output):
     collect = any("{junit}" in arg for arg in item["argv"])
     if collect and (junit.exists() or junit.is_symlink()):
         return dict(status="error", reason="拒绝复用已有 JUnit 文件")
-    work = root
+    work = inside(root, item["cwd"]) if "cwd" in item else root
     if "inputs" in item:
         directory = output / (name + ".build")
         directory.mkdir()
@@ -375,6 +375,10 @@ def write_report(output, report):
     (output / "risk-summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     for result in diagnostic_rows(report):
         lines.append(f"{result['id']}：{LABELS[result['status']]}")
+        for entry in result.get("alternate_routes", []):
+            lines.append(
+                f"  入口待确认 {entry['file']}:{entry['line']} {entry['verb']} {entry['path']} 经 {entry['via']} {entry['source']}:{entry['source_line']}"
+            )
         for phase in result.get("stages", []):
             lines.append(
                 f"  {phase['stage']} {phase['status']} 证据 {phase.get('log', '')}"

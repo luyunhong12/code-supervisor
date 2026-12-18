@@ -140,6 +140,70 @@ def mismatch(call, routes, endpoints, *, partial=False):
     return None
 
 
+def proxy_evidence(root, options, scripts):
+    """匹配生产环境的前端基础路径与更具体的 Nginx 代理。
+
+    Args:
+        root: 项目根目录。
+        options: 包含可选 nginx 的检查设置。
+        scripts: 已确认在工程内的前端脚本。
+    """
+    from .compose_links import proxy_targets
+
+    if not options.get("nginx"):
+        return {}
+    locations = []
+    proxy_targets(inside(root, options["nginx"]).read_text(), locations)
+    result = {}
+    for parent in {p for name in scripts for p in Path(name).parents}:
+        env = root / parent / ".env.production"
+        if not env.is_file() or env.is_symlink():
+            continue
+        values = re.findall(
+            r"""(?m)^\s*VUE_APP_BASE_API\s*=\s*['"]?(/[\w./-]+)['"]?\s*$""",
+            env.read_text(),
+        )
+        if len(values) != 1:
+            continue
+        base = values[0].rstrip("/") + "/"
+        targets = [target for prefix, _, target in locations if prefix == base]
+        if len(targets) != 1:
+            continue
+        result[parent] = [
+            (prefix[len(base) - 1 :], line)
+            for prefix, line, target in locations
+            if prefix.startswith(base) and target != targets[0]
+        ]
+    return result
+
+
+def alternate_entry(file, call, functional, proxies, middleware):
+    """保留其他路由入口的定位证据，不把条件代理视为已确认的接口。
+
+    Args:
+        file: 发起请求的脚本。
+        call: 请求方法与相对路径。
+        functional: 网关函数式路由。
+        proxies: 前端子目录对应的生产代理。
+        middleware: Vite 配置中发现的中间件。
+    """
+    for route in functional:
+        if route["gateway"] and (route["verb"], route["path"]) == (
+            call["verb"],
+            call["path"],
+        ):
+            return ("spring-router", route["file"], route["line"])
+    for parent in Path(file).parents:
+        if call.get("basePrefix"):
+            for item in middleware.get(parent, []):
+                if (call["basePrefix"] + call["path"]).startswith(item["prefix"]):
+                    return ("vite", item["file"], item["line"])
+        for prefix, line in proxies.get(parent, []):
+            if call["path"].startswith(prefix):
+                return ("nginx", prefix, line)
+    return None
+
+
 def http(root, files, options, output):
     """核对已选脚本的请求，未提取到调用时拒绝通过。
 
@@ -212,6 +276,18 @@ def http(root, files, options, output):
     if sorted(row["file"] for row in records) != scripts:
         raise CheckError("脚本解析报告漏扫或重复")
     count = checked = dynamic = 0
+    middleware = {}
+    for record in records:
+        for item in record.get("middleware", []):
+            middleware.setdefault(Path(record["file"]).parent, []).append(
+                dict(item, file=record["file"])
+            )
+    try:
+        proxies = proxy_evidence(root, options, scripts)
+    except errors as exc:
+        incomplete.append(dict(stage="nginx", reason=str(exc)))
+        proxies = {}
+    indirect = []
     partial = server["status"] == "error" or bool(server.get("unparsed"))
     for row in records:
         incomplete.extend(
@@ -229,6 +305,29 @@ def http(root, files, options, output):
                     dict(file=row["file"], line=call["line"], reason=str(exc))
                 )
                 continue
+            entry = alternate_entry(
+                row["file"],
+                call,
+                server.get("functional_routes", []),
+                proxies,
+                middleware,
+            )
+            if entry:
+                kind, source, line = entry
+                indirect.append(
+                    dict(
+                        file=row["file"],
+                        line=call["line"],
+                        path=call["path"],
+                        verb=call["verb"],
+                        via=kind,
+                        source=options["nginx"] if kind == "nginx" else source,
+                        source_line=line,
+                        reason="需核对代理开关、转发和处理器条件",
+                        controller_result=reason,
+                    )
+                )
+                continue
             checked += 1
             if reason:
                 issues.append(
@@ -239,6 +338,7 @@ def http(root, files, options, output):
                         f"{call['verb']} {call['path']} {reason}",
                     )
                 )
+    incomplete.extend(indirect)
     if not count and not incomplete:
         raise CheckError("未识别到支持的 Axios 或 request 调用")
     if incomplete:
@@ -253,9 +353,10 @@ def http(root, files, options, output):
         report=str(report),
         spring_status=server["status"],
         unparsed=incomplete,
+        alternate_routes=indirect,
         checked_requests=checked,
         extracted_requests=count,
         dynamic_params=dynamic,
         scope=f"从 {count} 处已提取的请求中核对 {checked} 处方法、路径和显式必填查询参数。"
-        f"{dynamic} 处含动态参数。仅按静态网关声明核对，不执行过滤器。",
+        f"{len(indirect)} 处存在其他入口待核对。{dynamic} 处含动态参数。仅按静态网关声明核对，不执行过滤器。",
     )

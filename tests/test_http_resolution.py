@@ -176,3 +176,88 @@ def test_no_spring_index(tmp_path, monkeypatch):
     assert result["extracted_requests"] == 1
     assert result["checked_requests"] == 0
     assert not result["findings"]
+
+
+def test_alternate_routes(tmp_path):
+    """同一份清单中分辨 Vite、Nginx、网关 Bean 和普通 Controller。
+
+    Args:
+        tmp_path: 独立的前后端工程。
+    """
+    root = Path(__file__).resolve().parents[1]
+    modules = Path(os.environ.get("FRONTEND_NODE_MODULES", root / "node_modules"))
+    if not (modules / "typescript").is_dir():
+        if os.environ.get("SUPERVISOR_REQUIRE_FRONTEND") == "1":
+            pytest.fail("前端 CI 依赖缺失")
+        pytest.skip("需要 TypeScript")
+    (tmp_path / "node_modules").symlink_to(modules.resolve(), target_is_directory=True)
+    gateway = tmp_path / "gateway"
+    gateway.mkdir()
+    (gateway / "app.yml").write_text("""spring:
+  application: {name: gateway}
+  cloud:
+    gateway:
+      routes:
+        - uri: lb://gateway
+          predicates: [Path=/api/**]
+          filters: [StripPrefix=1]
+""")
+    (gateway / "Api.java").write_text("""
+@Configuration class Api {
+    @Bean RouterFunction route() {
+        return RouterFunctions.route(RequestPredicates.GET("/code").and(RequestPredicates.accept(MediaType.TEXT_PLAIN)), handler);
+    }
+}
+@RestController class UserController {
+    @GetMapping("/known") void known() {}
+}
+""")
+    (tmp_path / "vite.config.js").write_text("""
+import {proxy} from './proxy.js'
+function install(server) { server.middlewares.use(proxy()) }
+export default {plugins:[{configureServer:install}]}
+""")
+    (tmp_path / "proxy.js").write_text("""
+export function proxy() {
+    return (req,res,next) => {
+        if (!req.url.startsWith('/base/dev/')) return next()
+        res.end()
+    }
+}
+""")
+    (tmp_path / "page.js").write_text("""
+function request(path){const url='/base'+path; return fetch(url)}
+request('/dev/test')
+request('/sim/test')
+request('/code')
+;['/api/known','/api/missing'].map(url=>request(url))
+""")
+    (tmp_path / ".env.production").write_text("VUE_APP_BASE_API='/base'")
+    (tmp_path / "nginx.conf").write_text("""
+server {
+ location /base/ { proxy_pass http://gateway:8080; }
+ location /base/sim/ { set $target http://sim:80; proxy_pass $target; }
+}
+""")
+    files = {
+        "gateway/Api.java": "java",
+        "page.js": "javascript",
+        "vite.config.js": "javascript",
+        "proxy.js": "javascript",
+    }
+    opts = dict(
+        nginx="nginx.conf",
+        contract=dict(
+            services={"gateway": "gateway/app.yml"}, gateway="gateway/app.yml"
+        ),
+    )
+    result = http_contracts.http(tmp_path, files, opts, tmp_path)
+    assert result["status"] == "error" and result["spring_status"] == "pass"
+    assert [item["via"] for item in result["alternate_routes"]] == [
+        "vite",
+        "nginx",
+        "spring-router",
+    ]
+    assert result["checked_requests"] == 2 and result["extracted_requests"] == 5
+    assert len(result["findings"]) == 1
+    assert "GET /api/missing" in result["findings"][0]["message"]

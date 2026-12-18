@@ -115,14 +115,74 @@ const program = ts.createProgram([...sources.keys()], {
   writeFile: () => {},
 });
 const checker = program.getTypeChecker();
+/**
+ * 仅跟随清单内有明确符号的函数声明。
+ * @param {object} node - 调用表达式的函数名。
+ * @returns {object|undefined} 对应的函数定义。
+ */
+function declaration(node) {
+  let symbol = checker.getSymbolAtLocation(node);
+  if (symbol?.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  const fn = symbol?.valueDeclaration;
+  if (fn && ts.isFunctionDeclaration(fn) && fn.body) return fn;
+}
+
+/**
+ * 从请求封装中提取固定前缀，未明确拼接时不推测。
+ * @param {object} node - 请求函数名称。
+ * @returns {string|undefined} URL 前缀。
+ */
+function basePrefix(node) {
+  const fn = declaration(node);
+  const arg = fn?.parameters[0];
+  if (!arg || !ts.isIdentifier(arg.name)) return;
+  for (const statement of fn.body.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const decl of statement.declarationList.declarations) {
+      if (decl.name.getText() !== 'url') continue;
+      let expr = decl.initializer;
+      while (expr && ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        if (ts.isStringLiteral(expr.left) && ts.isIdentifier(expr.right) &&
+            checker.getSymbolAtLocation(expr.right) === checker.getSymbolAtLocation(arg.name)) return expr.left.text;
+        expr = expr.left;
+      }
+    }
+  }
+}
+
+/**
+ * 识别 Vite 中间件直接返回的处理函数及其首条 URL 前缀过滤条件。
+ * @param {object} call - 插件注册调用。
+ * @returns {string|undefined} 中间件可能接管的请求前缀。
+ */
+function middlewarePrefix(call) {
+  if (!call.expression.getText().endsWith('.middlewares.use')) return;
+  const factory = call.arguments[0];
+  if (!factory || !ts.isCallExpression(factory)) return;
+  const fn = declaration(factory.expression);
+  const handler = fn?.body.statements.find(ts.isReturnStatement)?.expression;
+  if (!handler || !ts.isArrowFunction(handler) || !ts.isBlock(handler.body)) return;
+  const guard = handler.body.statements[0];
+  if (!guard || !ts.isIfStatement(guard) || !ts.isPrefixUnaryExpression(guard.expression) ||
+      guard.expression.operator !== ts.SyntaxKind.ExclamationToken) return;
+  const check = guard.expression.operand;
+  const next = guard.thenStatement;
+  if (!ts.isReturnStatement(next) || !next.expression || !ts.isCallExpression(next.expression) ||
+      next.expression.expression.getText() !== handler.parameters[2]?.name.getText()) return;
+  if (ts.isCallExpression(check) && check.expression.getText() === handler.parameters[0]?.name.getText() + '.url.startsWith' &&
+      check.arguments.length === 1 && ts.isStringLiteral(check.arguments[0])) return check.arguments[0].text;
+}
+
+
 
 /**
  * 在单个调用内解析常量引用和对象展开，限制循环引用和大规模展开。
  * @param {object} call - HTTP 调用节点。
  * @param {string} verb - 快捷方法名。
+ * @param {object} binding - 可选的数组回调参数与字面量。
  * @returns {object} 调用地址、请求方法及已知参数。
  */
-function request(call, verb) {
+function request(call, verb, binding) {
   let budget = 512;
 
   /**
@@ -140,6 +200,7 @@ function request(call, verb) {
       let symbol = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
         ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
       if (symbol?.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+      if (binding && symbol === binding.symbol) return binding.literal;
       const decl = symbol?.valueDeclaration;
       if (decl && ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) &&
           (decl.parent.flags & ts.NodeFlags.Const)) return value(decl.initializer);
@@ -271,7 +332,25 @@ function request(call, verb) {
   const names = [...new URLSearchParams(query).keys()];
   const params = [...new Set([...keys.fields.keys(), ...names.filter(name => !name.includes('{}'))])];
   const paramsDynamic = keys.dynamic || !!(searchParams && !param) || names.some(name => name.includes('{}'));
-  return {path, verb:method.toUpperCase(), params, paramsDynamic};
+  return {path, verb:method.toUpperCase(), params, paramsDynamic, basePrefix:basePrefix(call.expression)};
+}
+
+/**
+ * 仅展开以请求为返回值、输入为有限字符串数组的 map 回调。
+ * @param {object} call - 待分析的 HTTP 调用。
+ * @returns {Array} 实参绑定列表，未知时保持原调用。
+ */
+function arrayBindings(call) {
+  const fn = call.parent;
+  if (!ts.isArrowFunction(fn) || fn.body !== call || !fn.parameters.length) return [undefined];
+  const map = fn.parent;
+  if (!ts.isCallExpression(map) || map.arguments[0] !== fn || !ts.isPropertyAccessExpression(map.expression) ||
+      map.expression.name.text !== 'map') return [undefined];
+  const input = map.expression.expression;
+  if (!ts.isArrayLiteralExpression(input) || !input.elements.length || input.elements.length > 128 ||
+      !input.elements.every(ts.isStringLiteral)) return [undefined];
+  const symbol = checker.getSymbolAtLocation(fn.parameters[0].name);
+  return symbol ? input.elements.map(literal => ({symbol,literal})) : [undefined];
 }
 
 for (const row of records) {
@@ -283,14 +362,20 @@ for (const row of records) {
    */
   function visit(node) {
     if (ts.isCallExpression(node)) {
+      if (/(?:^|\/)vite\.config\.[cm]?[jt]s$/.test(row.file)) {
+        const prefix = middlewarePrefix(node);
+        if (prefix?.startsWith('/')) (row.middleware ??= []).push({prefix, line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1});
+      }
       const callee = node.expression.getText(source);
       const match = /^(axios|request)(?:\.(get|post|delete|put|patch|head|options|request))?$/.exec(callee);
       if (match) {
         const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-        try {
-          row.calls.push({line, ...request(node, match[2] === 'request' ? undefined : match[2])});
-        } catch (error) {
-          row.unparsed.push({line, reason:error.message});
+        for (const binding of arrayBindings(node)) {
+          try {
+            row.calls.push({line, ...request(node, match[2] === 'request' ? undefined : match[2], binding)});
+          } catch (error) {
+            row.unparsed.push({line, reason:error.message});
+          }
         }
       }
     }

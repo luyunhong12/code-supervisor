@@ -33,11 +33,12 @@ def expand(text, properties, visiting=()):
     start = 0
     while (i := text.find("${", start)) >= 0:
         depth = 1
-        end = i + 2
-        while depth and end < len(text):
-            depth += (text[end] == "{") - (text[end] == "}")
-            end += 1
-        if depth:
+        for pos in range(i + 2, len(text)):
+            depth += (text[pos] == "{") - (text[pos] == "}")
+            if not depth:
+                end = pos + 1
+                break
+        else:
             raise CheckError("配置占位符未闭合")
         key, sep, default = text[i + 2 : end - 1].partition(":")
         if not re.fullmatch(r"[\w.-]+", key) or key in visiting:
@@ -265,6 +266,11 @@ def spring(root, files, options, output):
     properties = contract.get("properties", {})
     defaults = attributes(properties)
     services = service_names(root, contract["services"], issues, properties, contexts)
+    gateway_roots = {
+        inside(root, folder)
+        for folder, path in contract["services"].items()
+        if path == contract.get("gateway")
+    }
     unparsed = []
     if str(contract.get("gateway", "")).lower().endswith(".sql"):
         rows = list(nacos_documents(inside(root, contract["gateway"])))
@@ -302,6 +308,7 @@ def spring(root, files, options, output):
     )
     if result["status"] != "pass":
         return result
+    functional = []
     endpoints = {}
     clients = []
     seen = []
@@ -320,6 +327,29 @@ def spring(root, files, options, output):
                     reason=f"方法 {fields[0]} 存在无法确定的注解表达式或常量",
                 )
             )
+        elif kind == "functional":
+            owners = [
+                folder for folder in services if Path(path).is_relative_to(folder)
+            ]
+            if len(owners) == 1:
+                functional.append(
+                    dict(
+                        gateway=owners[0] in gateway_roots
+                        or any(
+                            key.startswith("spring.cloud.gateway.")
+                            for key in contexts[owners[0]]
+                        ),
+                        service=services[owners[0]],
+                        verb=fields[0],
+                        path=fields[1],
+                        file=file,
+                        line=line,
+                    )
+                )
+            else:
+                unparsed.append(
+                    dict(file=file, line=line, reason="函数式路由所属服务不明确")
+                )
         elif kind == "transaction":
             issues.append(
                 finding(
@@ -381,7 +411,7 @@ def spring(root, files, options, output):
         else:
             raise CheckError("未知 Spring 索引记录")
     if sorted(seen) != sorted(selected) or not (
-        clients or endpoints or mapped or issues or unparsed
+        clients or endpoints or functional or mapped or issues or unparsed
     ):
         raise CheckError("Spring 索引不完整或未发现可检查声明")
     for file, line, key, signature in clients:
@@ -415,6 +445,7 @@ def spring(root, files, options, output):
         ),
         findings=issues,
         report=str(index),
+        functional_routes=functional,
         endpoints=[
             dict(service=k[0], verb=k[1], path=k[2], params=v)
             for k, v in endpoints.items()

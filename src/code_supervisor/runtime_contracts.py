@@ -318,6 +318,48 @@ def validate_transitions(policy):
     )
 
 
+def indexed_records(rows, field):
+    """按稳定业务标识建立索引，拒绝空批次、重复标识和隐式类型转换。
+
+    Args:
+        rows: 模块输出的记录列表。
+        field: 记录内用作关联键的字段。
+    """
+    if not isinstance(rows, list) or not rows:
+        return None
+    result = {}
+    for row in rows:
+        key = row.get(field) if isinstance(row, dict) else None
+        if type(key) not in (str, int) or not str(key).strip() or key in result:
+            return None
+        result[key] = row
+    return result
+
+
+def same_records(actual, reference, spec):
+    """按业务标识核对跨模块记录及指定字段，允许顺序变化。
+
+    Args:
+        actual: 下游实际记录。
+        reference: 上游参照记录。
+        spec: 声明关联键与必需字段的条件。
+    """
+    left = indexed_records(actual, spec["key"])
+    right = indexed_records(reference, spec["key"])
+    return bool(
+        left
+        and right
+        and left.keys() == right.keys()
+        and all(
+            field in left[key]
+            and field in right[key]
+            and condition(left[key][field], "eq", right[key][field])
+            for key in left
+            for field in spec["fields"]
+        )
+    )
+
+
 def condition(actual, operator, expected):
     """计算声明式业务条件，布尔值不冒充数值。
 
@@ -418,6 +460,7 @@ def business_contracts(root, files, options, output):
                 in {
                     "eq",
                     "same_as",
+                    "same_records",
                     "min",
                     "max",
                     "type",
@@ -426,7 +469,17 @@ def business_contracts(root, files, options, output):
                 },
                 "业务条件运算符无效",
             )
-            if operator == "same_as":
+            if operator == "same_records":
+                require(
+                    isinstance(expected, dict)
+                    and set(expected) == {"path", "key", "fields"}
+                    and isinstance(expected["key"], str)
+                    and expected["key"].strip(),
+                    "记录比较需提供 path、key、fields",
+                )
+                require(names(expected["fields"], "比较字段"), "比较字段不能为空")
+                expected = expected["path"]
+            if operator in {"same_as", "same_records"}:
                 require(
                     isinstance(expected, str)
                     and expected.startswith("/")
@@ -507,7 +560,13 @@ def business_contracts(root, files, options, output):
             try:
                 actual = json_pointer(data["observations"], assertion["path"])
                 operator, expected = assertion["operator"], assertion["expected"]
-                if operator == "same_as":
+                if operator == "same_records":
+                    passed = same_records(
+                        actual,
+                        json_pointer(data["observations"], expected["path"]),
+                        expected,
+                    )
+                elif operator == "same_as":
                     expected = json_pointer(data["observations"], expected)
                     passed = condition(actual, "eq", expected)
                 else:

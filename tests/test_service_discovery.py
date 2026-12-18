@@ -68,3 +68,32 @@ def test_shared_spring_diagnostic():
     assert finding_kind("ruff", "E701") == "formatting"
     assert finding_kind("ruff", "F821") == "functional"
     assert finding_kind("java-quality", "CHECKSTYLE-LineLengthCheck") == "formatting"
+
+
+def test_node_package_working_directory(tmp_path):
+    """按包目录运行明确的 Node 测试，拒绝脚本拼接和目录越界。
+
+    Args:
+        tmp_path: 测试项目。
+    """
+    from code_supervisor.cli import run_build
+
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    manifest = ui / "package.json"
+    manifest.write_text('{"scripts":{"test":"node --test"}}')
+    (ui / "demo.test.js").write_text(
+        "require('node:test')('cwd',()=>require('node:fs').accessSync('package.json'))"
+    )
+    path = tmp_path / "supervisor.toml"
+    path.write_text(draft(tmp_path))
+    cfg = load(tmp_path, path)
+    command = cfg["commands"][0]
+    assert command["cwd"] == "ui" and command["id"] in cfg["required"]["deep"]
+    row = run_build(tmp_path, command, tmp_path)
+    assert row["status"] == "pass" and row["tests"] == 1
+    path.write_text(path.read_text().replace('cwd = "ui"', 'cwd = "../ui"'))
+    with pytest.raises(ValueError, match="cwd"):
+        load(tmp_path, path)
+    manifest.write_text('{"scripts":{"test":"node --test && echo done"}}')
+    assert "[[commands]]" not in draft(tmp_path)

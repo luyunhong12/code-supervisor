@@ -1,6 +1,7 @@
 """识别工程结构并生成可审阅的配置草稿。"""
 
 import ast
+import json
 import re
 from pathlib import Path
 from xml.etree import ElementTree
@@ -107,6 +108,8 @@ def infrastructure(root, doc):
         additions["java-spring"] = settings
         if "gateway" in contract and "frontend-docs" in doc["checks"]:
             additions["java-http"] = {**settings, "frontend": "."}
+            if len(proxies) == 1:
+                additions["java-http"]["nginx"] = proxies[0]["nginx"]
     for check, settings in additions.items():
         doc["checks"].append(check)
         doc["settings"][check] = settings
@@ -282,6 +285,34 @@ def documented_tests(root):
     return sorted(found)
 
 
+def node_test_roots(root):
+    """只识别直接声明 node --test 且存在本地测试文件的包。
+
+    Args:
+        root: 待检查工程。
+    """
+    for manifest in walk(root):
+        if (
+            manifest.name != "package.json"
+            or source_category(manifest.relative_to(root).as_posix()) != "project"
+        ):
+            continue
+        try:
+            package = json.loads(manifest.read_text())
+        except ValueError:
+            continue
+        scripts = package.get("scripts") if isinstance(package, dict) else None
+        if not isinstance(scripts, dict) or scripts.get("test") != "node --test":
+            continue
+        folder = manifest.parent
+        if any(
+            re.search(r"\.test\.[cm]?js$", file.name)
+            and source_category(file.relative_to(root).as_posix()) == "project"
+            for file in walk(folder)
+        ):
+            yield folder.relative_to(root).as_posix()
+
+
 def add_test_commands(root, doc):
     """把实际测试逐项纳入 full 和 deep，未找到入口时保留缺口。
 
@@ -289,17 +320,22 @@ def add_test_commands(root, doc):
         root: 工程根目录。
         doc: 配置草稿。
     """
-    tests = documented_tests(root)
+    tests = [(argv, ".") for argv in documented_tests(root)]
+    tests.extend(
+        (("node", "--test", "--test-reporter=tap"), folder)
+        for folder in node_test_roots(root)
+    )
     if not tests:
         doc.add(tomlkit.comment("请补充真实 tests 命令，确认工具和源码范围"))
         return
     commands = doc.setdefault("commands", [])
-    for index, argv in enumerate(tests, 1):
+    for index, (argv, folder) in enumerate(tests, 1):
         name = "tests" if index == 1 else f"tests-{index}"
         commands.append(
             dict(
                 id=name,
                 argv=list(argv),
+                **({"cwd": folder} if folder != "." else {}),
                 profile="full",
                 timeout=300,
                 finding_codes=[1],

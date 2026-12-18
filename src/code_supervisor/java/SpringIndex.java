@@ -137,6 +137,30 @@ class SpringIndex {
         out.println(String.join("\t", values));
     }
 
+    /** 仅提取 Bean 直接返回的路由，组合条件由调用方保留复核。 */
+    private static void functionalRoute(Scope scope, MethodTree method, PrintWriter out, String file, String line) {
+        if (method.getBody() == null || !method.getReturnType().toString().matches("(?:[\\w.]+\\.)?RouterFunction(?:<.*>)?")) return;
+        var statements = method.getBody().getStatements();
+        if (statements.size() != 1 || !(statements.get(0) instanceof ReturnTree returned)
+                || !(returned.getExpression() instanceof MethodInvocationTree route)
+                || !route.getMethodSelect().toString().equals("RouterFunctions.route")
+                || route.getArguments().size() != 2) return;
+        ExpressionTree predicate = route.getArguments().get(0);
+        if (predicate instanceof MethodInvocationTree call &&
+                call.getMethodSelect() instanceof MemberSelectTree member && member.getIdentifier().contentEquals("and")) {
+            predicate = member.getExpression();
+        }
+        if (!(predicate instanceof MethodInvocationTree verb) ||
+                !verb.getMethodSelect().toString().matches("RequestPredicates[.](GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)") ||
+                verb.getArguments().size() != 1) return;
+        try {
+            String path = resolve(scope, verb.getArguments().get(0), new HashSet<>(), 0);
+            emit(out, file, line, "functional", simple(verb.getMethodSelect()), path);
+        } catch (IllegalArgumentException dynamic) {
+            emit(out, file, line, "unresolved", method.getName().toString());
+        }
+    }
+
     private static void index(CompilationUnitTree unit, SourcePositions pos, PrintWriter out) {
         String file = Path.of(unit.getSourceFile().toUri()).toString();
         for (var node : unit.getTypeDecls()) {
@@ -161,6 +185,8 @@ class SpringIndex {
                         "SelectProvider","InsertProvider","UpdateProvider","DeleteProvider") == null) {
                     emit(out, file, line, "mapper", qualified, name);
                 }
+                if (annotation(mods, "Bean") != null && method.getReturnType() != null)
+                    functionalRoute(new Scope(unit, qualified), method, out, file, line);
                 if (!controller && feign == null) continue;
                 var route = annotation(mods, VERBS.keySet().toArray(String[]::new));
                 if (route == null) continue;

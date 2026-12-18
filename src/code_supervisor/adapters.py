@@ -97,7 +97,7 @@ OPTIONS = {
     "compose-links": {"compose", "nginx", "proxy"},
     "twin-assets": {"paths"},
     "java-messages": {"inputs", "argv", "dto", "release"},
-    "java-http": {"release", "contract", "frontend"},
+    "java-http": {"release", "contract", "frontend", "nginx"},
     "java-spring": {"release", "contract"},
     "java-vulnerabilities": {"inputs", "public_groups"},
     "java-coverage": {"inputs", "minimum"},
@@ -244,6 +244,12 @@ def validate_settings(settings):
     for name, options in settings.items():
         if not isinstance(options, dict) or set(options) - (COMMON | OPTIONS[name]):
             raise ValueError(f"{name} 含未知设置项")
+        if (
+            name == "java-http"
+            and "nginx" in options
+            and (not isinstance(options["nginx"], str) or not options["nginx"].strip())
+        ):
+            raise ValueError("nginx 需要配置文件路径")
         if "frontend" in options and (
             not isinstance(options["frontend"], str) or not options["frontend"].strip()
         ):

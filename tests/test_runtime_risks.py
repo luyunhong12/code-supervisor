@@ -859,7 +859,19 @@ def test_thread_drift(tmp_path):
     """
     row = measure(
         tmp_path,
-        "import time,threading\ntime.sleep(0.25)\nt=threading.Thread(target=time.sleep,args=(0.4,))\nt.start()\nt.join()",
+        """import json, time, threading
+from pathlib import Path
+log=Path("../resources.jsonl")
+def wait_for(count, threads):
+    while True:
+        lines=log.read_bytes().split(b"\\n")[:-1]
+        if sum(json.loads(row)["threads"] == threads for row in lines) >= count:
+            return
+        time.sleep(0.005)
+wait_for(3,1)
+threading.Thread(target=threading.Event().wait,daemon=True).start()
+wait_for(9,2)
+""",
         min_threads=2,
         min_thread_seconds=0.08,
         max_sample_gap_ms=500,

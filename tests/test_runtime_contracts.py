@@ -1009,3 +1009,43 @@ def test_cross_module_observations(business, received, passed):
         runtime.business_contracts(
             business, {"runner.py": "python"}, business_options(), business / "out"
         )
+
+
+def test_same_records(business):
+    """按任务编号比对状态，不接受丢失、重复、类型变化或缺失字段。
+
+    Args:
+        business: 独立业务工程。
+    """
+    policy = business / "contract.json"
+    case = json.loads(policy.read_text())["cases"][0]
+    spec = dict(path="/stock/sent", key="id", fields=["state"])
+    task = dict(id=1, state=True)
+    other = dict(id=2, state=False)
+    original = [task, other]
+    case["input"] = dict(sent=original, received=[other, task])
+    case["assertions"] = [
+        dict(path="/stock/received", operator="same_records", expected=spec)
+    ]
+    policy.write_text(json.dumps(dict(version=1, cases=[case])))
+    result = runtime.business_contracts(
+        business, {"runner.py": "python"}, business_options(), business / "out"
+    )
+    assert result["status"] == "pass"
+    for bad in [
+        [],
+        [task],
+        [task, task],
+        [other, dict(id=1)],
+        [other, dict(id=True, state=True)],
+        [other, dict(id=1, state=1)],
+        [other, dict(id="1", state=True)],
+    ]:
+        assert not runtime.same_records(bad, original, spec)
+        assert not runtime.same_records(original, bad, spec)
+    spec["fields"] = []
+    policy.write_text(json.dumps(dict(version=1, cases=[case])))
+    with pytest.raises(runtime.CheckError, match="比较字段"):
+        runtime.business_contracts(
+            business, {"runner.py": "python"}, business_options(), business / "out"
+        )
