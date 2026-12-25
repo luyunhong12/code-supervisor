@@ -163,6 +163,12 @@ def gateway_config(root, contract):
     doc = gateway_document(inside(root, contract["gateway"]))
     props = attributes(doc) | attributes(contract.get("properties", {}))
     gateway = doc["spring"]["cloud"]["gateway"]
+    if "routes" not in gateway and isinstance(gateway.get("server"), dict):
+        webflux = gateway["server"].get("webflux")
+        if isinstance(webflux, dict) and "routes" in webflux:
+            gateway = {**gateway, **webflux}
+    if not isinstance(gateway.get("routes"), list):
+        raise CheckError("未找到可解析的网关路由列表")
     for route in gateway["routes"]:
         route["uri"] = expand(route["uri"], props)
         for key in ("predicates", "filters"):
@@ -309,6 +315,8 @@ def spring(root, files, options, output):
     if result["status"] != "pass":
         return result
     functional = []
+    endpoint_guards = {}
+    client_guards = []
     endpoints = {}
     clients = []
     seen = []
@@ -395,19 +403,23 @@ def spring(root, files, options, output):
                 continue
             key = (services[owners[0]], verb, url)
             if key in endpoints:
+                endpoint_guards.pop(key, None)
                 issues.append(
                     finding(file, line, "SPRING-DUPLICATE", f"重复映射 {key}")
                 )
+            else:
+                endpoint_guards[key] = dict(
+                    controller=file, controller_line=line, guard=guarded
+                )
             endpoints[key] = signature
             if contract.get("require_permissions") and guarded != "true":
-                issues.append(
-                    finding(
-                        file,
-                        line,
-                        "RUOYI-PERMISSION",
-                        "缺少 RequiresPermissions 或 InnerAuth 声明",
-                    )
-                )
+                message = "缺少 RequiresPermissions 或 InnerAuth 声明"
+                if guarded not in {"false", ""}:
+                    message += f"，发现内部拒绝分支 {guarded}，需核对授权范围"
+                issue = finding(file, line, "RUOYI-PERMISSION", message)
+                if guarded not in {"false", ""}:
+                    issue["internal_guard"] = guarded
+                issues.append(issue)
         else:
             raise CheckError("未知 Spring 索引记录")
     if sorted(seen) != sorted(selected) or not (
@@ -415,6 +427,17 @@ def spring(root, files, options, output):
     ):
         raise CheckError("Spring 索引不完整或未发现可检查声明")
     for file, line, key, signature in clients:
+        if endpoints.get(key) == signature and key in endpoint_guards:
+            client_guards.append(
+                dict(
+                    client=file,
+                    line=line,
+                    service=key[0],
+                    verb=key[1],
+                    path=key[2],
+                    **endpoint_guards[key],
+                )
+            )
         if endpoints.get(key) != signature:
             issues.append(
                 finding(file, line, "FEIGN-CONTRACT", f"服务映射或绑定参数不一致 {key}")
@@ -445,6 +468,7 @@ def spring(root, files, options, output):
         ),
         findings=issues,
         report=str(index),
+        client_guards=client_guards,
         functional_routes=functional,
         endpoints=[
             dict(service=k[0], verb=k[1], path=k[2], params=v)

@@ -28,6 +28,8 @@ class SpringIndex {
     private record Scope(CompilationUnitTree unit, String owner) {}
     private record Constant(Scope scope, ExpressionTree value) {}
     private static final Map<String, List<Constant>> constants = new HashMap<>();
+    private static final Map<String, List<ClassTree>> classes = new HashMap<>();
+    private static final Map<ClassTree, CompilationUnitTree> unitsByType = new IdentityHashMap<>();
     private static final Map<String, String> resolved = new HashMap<>();
 
     private static String pkg(CompilationUnitTree unit) {
@@ -37,6 +39,8 @@ class SpringIndex {
     /** 先收集全部选定模块的静态常量，再按声明所在文件解析引用。 */
     private static void collect(CompilationUnitTree unit, ClassTree type, String owner) {
         Scope scope = new Scope(unit, owner);
+        classes.computeIfAbsent(owner, k -> new ArrayList<>()).add(type);
+        unitsByType.put(type, unit);
         for (Tree member : type.getMembers()) {
             if (member instanceof ClassTree nested) {
                 collect(unit, nested, owner + "." + nested.getSimpleName());
@@ -161,6 +165,83 @@ class SpringIndex {
         }
     }
 
+    /** 限于显式导入、同包或完整限定的源码类型，拒绝重名和局部变量遮蔽。 */
+    private static ClassTree receiver(ClassTree owner, MethodTree method, String name) {
+        if (name.equals("this")) return owner;
+        boolean field = name.startsWith("this.");
+        String id = field ? name.substring(5) : name;
+        if (!field) {
+            for (var arg : method.getParameters()) if (arg.getName().contentEquals(id)) return null;
+            for (var item : method.getBody().getStatements())
+                if (item instanceof VariableTree local && local.getName().contentEquals(id)) return null;
+        }
+        String type = name;
+        for (var item : owner.getMembers())
+            if (item instanceof VariableTree member && member.getName().contentEquals(id))
+                type = member.getType().toString();
+        CompilationUnitTree unit = unitsByType.get(owner);
+        String qualified = pkg(unit) + type;
+        if (type.contains(".")) qualified = type;
+        for (var entry : unit.getImports()) {
+            String key = entry.getQualifiedIdentifier().toString();
+            if (!entry.isStatic() && key.endsWith("." + type)) qualified = key;
+        }
+        var matches = classes.get(qualified);
+        return matches != null && matches.size() == 1 ? matches.get(0) : null;
+    }
+
+    /** 仅记录方法开头能追溯到拒绝分支的证据，不能替代注解要求。 */
+    private static String guardEvidence(ClassTree owner, MethodTree method, int depth) {
+        if (method.getBody() == null) return "";
+        for (StatementTree statement : method.getBody().getStatements()) {
+            if (statement instanceof IfTree branch) {
+                StatementTree denied = branch.getThenStatement();
+                if (denied instanceof BlockTree block && block.getStatements().size() == 1)
+                    denied = block.getStatements().get(0);
+                if (!(denied instanceof ThrowTree)) return "";
+                ExpressionTree condition = branch.getCondition();
+                while (condition instanceof ParenthesizedTree group) condition = group.getExpression();
+                if (condition instanceof BinaryTree binary && binary.getKind() == Tree.Kind.CONDITIONAL_AND)
+                    condition = binary.getLeftOperand();
+                if (condition instanceof UnaryTree neg && neg.getKind() == Tree.Kind.LOGICAL_COMPLEMENT
+                        && neg.getExpression() instanceof MethodInvocationTree check
+                        && Set.of("SecurityUtils.isAdmin", "SecurityUtils.hasPermi", "SecurityUtils.hasRole")
+                            .contains(check.getMethodSelect().toString())) {
+                    return method.getName() + " -> " + check.getMethodSelect();
+                }
+                return "";
+            }
+            ExpressionTree expr = statement instanceof ReturnTree returned ? returned.getExpression()
+                    : statement instanceof ExpressionStatementTree action ? action.getExpression()
+                    : statement instanceof VariableTree local ? local.getInitializer() : null;
+            if (!(expr instanceof MethodInvocationTree call)) return "";
+            String name = call.getMethodSelect().toString();
+            if (Set.of("TaskSafety.user", "TaskSafety.requireSimulation", "SecurityUtils.getUserId").contains(name)) continue;
+            if (depth >= 4) return "";
+            ClassTree destination = owner;
+            if (call.getMethodSelect() instanceof MemberSelectTree member) {
+                destination = receiver(owner, method, member.getExpression().toString());
+                if (destination == null) return "";
+                name = member.getIdentifier().toString();
+            }
+            MethodTree target = null;
+            for (Tree member : destination.getMembers()) {
+                if (member instanceof MethodTree candidate && candidate.getName().contentEquals(name)
+                        && candidate.getParameters().size() == call.getArguments().size()) {
+                    if (target != null) return "";
+                    target = candidate;
+                }
+            }
+            if (target != null && (destination != owner || target.getModifiers().getFlags().contains(Modifier.PRIVATE))) {
+                String trace = guardEvidence(destination, target, depth + 1);
+                if (!trace.isEmpty() && destination != owner) return destination.getSimpleName() + "." + trace;
+                return trace;
+            }
+            return "";
+        }
+        return "";
+    }
+
     private static void index(CompilationUnitTree unit, SourcePositions pos, PrintWriter out) {
         String file = Path.of(unit.getSourceFile().toUri()).toString();
         for (var node : unit.getTypeDecls()) {
@@ -221,11 +302,13 @@ class SpringIndex {
                     }
                     boolean guarded = annotation(mods, "RequiresPermissions", "InnerAuth") != null
                             || annotation(modifiers, "RequiresPermissions", "InnerAuth") != null;
+                    String permission = guarded ? "true" : guardEvidence(type, method, 0);
+                    if (permission.isEmpty()) permission = "false";
                     for (String parent : bases) for (String suffix : paths) for (String verb : verbs) {
                         String path = "/" + prefix + (parent.isEmpty() ? "" : "/" + parent)
                                 + (suffix.isEmpty() ? "" : "/" + suffix);
                         emit(out, file, line, feign == null ? "endpoint" : "client", service,
-                                verb, path, String.join(";", params), Boolean.toString(guarded));
+                                verb, path, String.join(";", params), permission);
                     }
                 } catch (IllegalArgumentException unresolved) {
                     emit(out, file, line, "unresolved", name);

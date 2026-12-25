@@ -164,6 +164,7 @@ def load(root, config_path):
         ("java-spring", "contract"),
         ("java-http", "contract"),
         ("java-http", "nginx"),
+        ("java-http", "compose"),
         ("compose-links", "compose"),
         ("compose-links", "nginx"),
     ]:
@@ -345,9 +346,17 @@ def pruned(root, path, tracked, excluded=EXCLUDED):
             continue
         if part not in AMBIGUOUS:
             return True
-        if root.name == "src" or "src" in parts[:i]:
+        module = root.joinpath(*parts[:i])
+        # Maven 模块输出优先于外层目录名。仍保留 Git 明确跟踪的输入。
+        if part == "target" and (module / "pom.xml").is_file():
+            if path not in tracked:
+                return True
             continue
-        if part == "build" and build_source(root.joinpath(*parts[:i]), parts[i + 1 :]):
+        if "src" in parts[:i] or (
+            root.name == "src" and not (root / "pom.xml").is_file()
+        ):
+            continue
+        if part == "build" and build_source(module, parts[i + 1 :]):
             continue
         if path not in tracked:
             return True

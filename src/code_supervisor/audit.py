@@ -4,6 +4,9 @@ import ast
 from collections import Counter
 import importlib.util
 import json
+import os
+import sys
+import tomllib
 from itertools import islice
 import re
 from pathlib import Path
@@ -27,6 +30,80 @@ def diagnostic_path(root, filename):
     return path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
 
 
+def pyright_environment(root, options, output):
+    """优先使用调用者指定的解释器，自动发现环境时只传递目录配置。
+
+    Args:
+        root: 工程根目录。
+        options: Pyright 选项。
+        output: 本次检查独立证据目录。
+    """
+    explicit = os.environ.get("SUPERVISOR_PYRIGHT_PYTHON")
+    args = []
+    if options.get("config"):
+        args = ["--project", str(inside(root, options["config"]))]
+    if explicit:
+        python = Path(explicit)
+        if (
+            not python.is_absolute()
+            or not python.is_file()
+            or not os.access(python, os.X_OK)
+        ):
+            raise CheckError("SUPERVISOR_PYRIGHT_PYTHON 需要可执行解释器的绝对路径")
+        return args + ["--pythonpath", explicit], explicit
+    if args:
+        return args, "显式配置"
+    environments = [
+        path
+        for path in (root / ".venv", root / "venv")
+        if not path.is_symlink() and (path / "pyvenv.cfg").is_file()
+    ]
+    if len(environments) != 1:
+        return [], "默认环境" if not environments else "多个候选环境，请明确指定解释器"
+    data = {}
+    config = root / "pyrightconfig.json"
+    if config.is_file():
+        if config.is_symlink():
+            return [], "项目配置"
+        try:
+            data = json.loads(config.read_text())
+        except ValueError:
+            return [], "项目配置"
+        if not isinstance(data, dict) or {"venv", "venvPath", "extends"}.intersection(
+            data
+        ):
+            return [], "项目配置"
+    elif (root / "pyproject.toml").is_file():
+        project = root / "pyproject.toml"
+        if project.is_symlink() or "pyright" in tomllib.loads(project.read_text()).get(
+            "tool", {}
+        ):
+            return [], "项目配置"
+    env = environments[0]
+    extras = data.get("extraPaths", [])
+    if not isinstance(extras, list) or not all(
+        isinstance(name, str) for name in extras
+    ):
+        return [], "项目配置"
+    generated = {"extraPaths": [str(root), *[str(root / name) for name in extras]]}
+    if config.is_file():
+        generated["extends"] = str(config)
+    settings = (env / "pyvenv.cfg").read_text()
+    if re.search(r"(?im)^include-system-site-packages\s*=\s*true\s*$", settings):
+        base = Path(sys.executable).resolve()
+        version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+        packages = env / "lib" / version / "site-packages"
+        if (env / "bin/python").resolve() != base or not packages.is_dir():
+            return [], "共享系统依赖的环境需指定 SUPERVISOR_PYRIGHT_PYTHON"
+        # 仅调用工具自身的基础解释器，项目环境只提供静态包搜索路径。
+        args = ["--pythonpath", str(base)]
+        generated["extraPaths"].append(str(packages))
+    else:
+        generated.update(venvPath=str(root), venv=env.name)
+    path = save(output, "pyright-project", generated)
+    return ["--project", str(Path(path).resolve()), *args], str(env)
+
+
 def pyright(root, files, options, output):
     """运行 Pyright JSON 诊断，拒绝零文件分析或损坏结果。
 
@@ -38,8 +115,8 @@ def pyright(root, files, options, output):
     """
     names = selected_files(root, files, options, "python")
     command = [tool("pyright"), "--outputjson"]
-    if options.get("config"):
-        command += ["--project", str(inside(root, options["config"]))]
+    arguments, environment = pyright_environment(root, options, output)
+    command += arguments
     command += [str(root / name) for name in names]
     log, _ = run(
         command, root, output, "pyright", options.get("timeout", 120), accepted=(0, 1)
@@ -61,7 +138,8 @@ def pyright(root, files, options, output):
         status="fail" if issues else "pass",
         findings=issues,
         evidence=save(output, "pyright", data),
-        scope="Pyright 静态类型分析；动态库的缺失存根作为诊断保留",
+        python_environment=environment,
+        scope=f"Pyright 静态类型分析，环境 {environment}，保留缺失导入与存根诊断",
     )
 
 

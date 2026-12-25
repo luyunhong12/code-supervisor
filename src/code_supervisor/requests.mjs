@@ -1,7 +1,7 @@
 /** @file 提取前端脚本中的静态 HTTP 调用，不执行被检查的业务源码。 */
 import {readFileSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {resolve} from 'node:path';
+import {resolve, dirname, relative} from 'node:path';
 
 const [base, manifest, output] = process.argv.slice(2);
 const projectRequire = createRequire(resolve(base, 'package.json'));
@@ -116,6 +116,133 @@ const program = ts.createProgram([...sources.keys()], {
 });
 const checker = program.getTypeChecker();
 /**
+ * 建立命名导入的直接调用索引，只在选定的源文件内解析相对路径和 Vue 的 src 别名。
+ * @returns {Map} 按模块和导出函数名区分的调用点。
+ */
+function importCalls() {
+  const calls = new Map();
+  for (const [file, source] of sources) {
+    const imports = new Map();
+    for (const statement of source.statements) {
+      if (!ts.isImportDeclaration(statement)) continue;
+      const names = statement.importClause?.namedBindings;
+      if (!names || !ts.isNamedImports(names)) continue;
+      const spec = statement.moduleSpecifier.text;
+      const root = file.lastIndexOf('/src/');
+      const path = spec.startsWith('.') ? resolve(dirname(file), spec)
+        : spec.startsWith('@/') && root >= 0 ? resolve(file.slice(0, root + 5), spec.slice(2)) : null;
+      if (!path) continue;
+      const targets = ['', '.js', '.ts', '/index.js', '/index.ts'].map(ext => path+ext).filter(p => sources.has(p));
+      if (targets.length !== 1) continue;
+      for (const entry of names.elements) {
+        const symbol = checker.getSymbolAtLocation(entry.name);
+        if (symbol) imports.set(symbol, targets[0] + '#' + (entry.propertyName || entry.name).text);
+      }
+    }
+    if (!imports.size) continue;
+    /**
+     * 使用词法符号区分同名局部函数。
+     * @param {object} node - 当前语法节点。
+     */
+    function visitImport(node) {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+        const key = imports.get(checker.getSymbolAtLocation(node.expression));
+        if (key) {
+          if (!calls.has(key)) calls.set(key, []);
+          calls.get(key).push(node);
+        }
+      }
+      ts.forEachChild(node, visitImport);
+    }
+    visitImport(source);
+  }
+  return calls;
+}
+const importedCalls = importCalls();
+
+/**
+ * 只接受同一块内明确创建并直接操作的 FormData 实例。
+ * @param {object} arg - 调用点传入的表单。
+ * @param {object} call - 接收表单的函数调用。
+ * @returns {Array|undefined} 可确定的表单字段名。
+ */
+function formKeys(arg, call) {
+  if (!ts.isIdentifier(arg)) return;
+  const symbol = checker.getSymbolAtLocation(arg);
+  const decl = symbol?.valueDeclaration;
+  if (!decl || !ts.isVariableDeclaration(decl) || !(decl.parent.flags & ts.NodeFlags.Const)) return;
+  const init = decl.initializer;
+  if (!init || !ts.isNewExpression(init) || init.expression.getText() !== 'FormData' ||
+      init.arguments?.length || checker.getSymbolAtLocation(init.expression)?.valueDeclaration) return;
+  const start = decl.parent.parent;
+  const block = start.parent;
+  if (!ts.isBlock(block) && !ts.isSourceFile(block)) return;
+  const end = ts.findAncestor(call, n => n.parent === block);
+  if (!end || end.pos <= start.pos) return;
+  const keys = new Set();
+  for (const stmt of block.statements) {
+    if (stmt.pos <= start.pos || stmt.pos >= end.pos) continue;
+    if (!stmt.getText().includes(arg.text)) continue;
+    const op = ts.isExpressionStatement(stmt) && stmt.expression;
+    if (!op || !ts.isCallExpression(op) || !ts.isPropertyAccessExpression(op.expression) ||
+        checker.getSymbolAtLocation(op.expression.expression) !== symbol ||
+        !op.arguments.length || !ts.isStringLiteral(op.arguments[0])) return;
+    const key = op.arguments[0].text;
+    if (op.expression.name.text === 'delete') keys.delete(key);
+    else if (['append','set'].includes(op.expression.name.text) && op.arguments.length >= 2 &&
+             op.arguments[1].kind !== ts.SyntaxKind.NullKeyword && op.arguments[1].getText() !== 'undefined') keys.add(key);
+    else return;
+  }
+  return [...keys];
+}
+
+/**
+ * 提取组件初始数据中的字段名，后续赋值和动态覆盖需要单独复核。
+ * @param {object} arg - this 属性实参。
+ * @returns {Array|undefined} 数据对象声明的键。
+ */
+function vueFields(arg) {
+  if (!ts.isPropertyAccessExpression(arg) || arg.expression.kind !== ts.SyntaxKind.ThisKeyword) return;
+  const obj = ts.findAncestor(arg, n => ts.isObjectLiteralExpression(n) && ts.isExportAssignment(n.parent));
+  const data = obj?.properties.find(p => ts.isMethodDeclaration(p) && p.name.getText() === 'data');
+  const init = data?.body?.statements.find(ts.isReturnStatement)?.expression;
+  if (!init || !ts.isObjectLiteralExpression(init)) return;
+  const fields = init.properties.find(p => p.name?.text === arg.name.text)?.initializer;
+  if (fields && ts.isObjectLiteralExpression(fields)) return fields.properties.map(p => p.name?.text).filter(Boolean);
+}
+
+/**
+ * 保留每个实参的来源，避免多个调用点互相补足缺失字段。
+ * @param {object} call - 原始请求。
+ * @param {object} param - 传给请求的形参。
+ * @param {boolean} body - 是否为请求体。
+ * @returns {Array} 已找到的直接调用点及字段。
+ */
+function argumentsFor(call, param, body) {
+  if (!param || !ts.isIdentifier(param)) return [];
+  const fn = ts.findAncestor(call, ts.isFunctionLike);
+  if (!fn || !ts.isFunctionDeclaration(fn) || !fn.name ||
+      !fn.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) return [];
+  const symbol = ts.isShorthandPropertyAssignment(param.parent)
+    ? checker.getShorthandAssignmentValueSymbol(param.parent) : checker.getSymbolAtLocation(param);
+  const index = fn.parameters.findIndex(p => p === symbol?.valueDeclaration);
+  if (index < 0) return [];
+  const uses = importedCalls.get(fn.getSourceFile().fileName + '#' + fn.name.text) || [];
+  return uses.map(use => {
+    const source = use.getSourceFile();
+    const arg = use.arguments[index];
+    const evidence = {file:relative(process.cwd(),source.fileName), line:source.getLineAndCharacterOfPosition(use.getStart()).line+1};
+    if (!arg) return evidence;
+    if (body) return {...evidence, form:formKeys(arg,use)};
+    if (ts.isObjectLiteralExpression(arg) && arg.properties.every(p => ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) &&
+        arg.properties.every(p => p.name.text !== undefined && p.initializer?.kind !== ts.SyntaxKind.NullKeyword &&
+          p.initializer?.getText() !== 'undefined')) return {...evidence, keys:arg.properties.map(p => p.name.text)};
+    return {...evidence, declared:vueFields(arg)};
+  });
+}
+
+
+/**
  * 仅跟随清单内有明确符号的函数声明。
  * @param {object} node - 调用表达式的函数名。
  * @returns {object|undefined} 对应的函数定义。
@@ -174,6 +301,67 @@ function middlewarePrefix(call) {
 }
 
 
+
+/**
+ * 解析同一个 Vue methods 对象中仅返回一个表达式的地址构造方法。
+ * @param {object} item - this 方法调用。
+ * @returns {object|undefined} 可静态分析的返回表达式。
+ */
+function methodResult(item) {
+  if (!ts.isPropertyAccessExpression(item.expression) ||
+      item.expression.expression.kind !== ts.SyntaxKind.ThisKeyword) return;
+  const owner = ts.findAncestor(item, ts.isFunctionLike);
+  if (!owner || !ts.isMethodDeclaration(owner) || !ts.isObjectLiteralExpression(owner.parent)) return;
+  const methods = owner.parent;
+  if (!ts.isPropertyAssignment(methods.parent) || methods.parent.name.getText() !== 'methods' ||
+      methods.properties.some(p => !p.name || ts.isComputedPropertyName(p.name))) return;
+  const candidates = methods.properties.filter(p => p.name.text === item.expression.name.text);
+  if (candidates.length !== 1 || !ts.isMethodDeclaration(candidates[0])) return;
+  const fn = candidates[0];
+  if (fn.asteriskToken || fn.modifiers?.length || fn.parameters.length !== item.arguments.length) return;
+  const body = fn.body?.statements;
+  if (body?.length === 1 && ts.isReturnStatement(body[0])) return body[0].expression;
+}
+
+/**
+ * 收集同文件内局部请求封装的直接调用，遇到别名或外部导出时保留原始未知项。
+ * @param {object} fn - 直接返回请求的箭头函数。
+ * @returns {Array} 形参与实参及调用行号。
+ */
+function wrapperBindings(fn) {
+  const decl = fn.parent;
+  if (!ts.isVariableDeclaration(decl) || !(decl.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isIdentifier(decl.name) || decl.parent.parent.modifiers?.length ||
+      !ts.isIdentifier(fn.parameters[0].name)) return [undefined];
+  const wrapper = checker.getSymbolAtLocation(decl.name);
+  const symbol = checker.getSymbolAtLocation(fn.parameters[0].name);
+  if (!wrapper || !symbol) return [undefined];
+  const source = fn.getSourceFile();
+  const bindings = [];
+  let escaped = false;
+  /**
+   * 只绑定同一符号的直接实参。
+   * @param {object} node - 当前语法节点。
+   */
+  function scan(node) {
+    if (escaped) return;
+    if (ts.isIdentifier(node) && node !== decl.name && node.text === decl.name.text) {
+      const ref = ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
+      if (ref === wrapper) {
+        const call = node.parent;
+        if (!ts.isCallExpression(call) || call.expression !== node || !call.arguments.length || bindings.length >= 128) {
+          escaped = true;
+          return;
+        }
+        bindings.push({symbol, literal:call.arguments[0], line:source.getLineAndCharacterOfPosition(call.getStart()).line + 1});
+      }
+    }
+    ts.forEachChild(node, scan);
+  }
+  scan(source);
+  return escaped || !bindings.length ? [undefined] : bindings;
+}
 
 /**
  * 在单个调用内解析常量引用和对象展开，限制循环引用和大规模展开。
@@ -301,6 +489,10 @@ function request(call, verb, binding) {
   function url(node) {
     const item = value(node);
     if (!item) throw Error('缺少请求地址');
+    if (ts.isCallExpression(item)) {
+      const result = methodResult(item);
+      if (result) return url(result);
+    }
     if (ts.isTemplateExpression(item)) {
       return item.head.text + item.templateSpans.map(span => url(span.expression) + span.literal.text).join('');
     }
@@ -332,7 +524,10 @@ function request(call, verb, binding) {
   const names = [...new URLSearchParams(query).keys()];
   const params = [...new Set([...keys.fields.keys(), ...names.filter(name => !name.includes('{}'))])];
   const paramsDynamic = keys.dynamic || !!(searchParams && !param) || names.some(name => name.includes('{}'));
-  return {path, verb:method.toUpperCase(), params, paramsDynamic, basePrefix:basePrefix(call.expression)};
+  const querySites = argumentsFor(call,param,false);
+  const formSites = argumentsFor(call,fields.get('data'),true);
+  return {path, verb:method.toUpperCase(), params, paramsDynamic, basePrefix:basePrefix(call.expression),
+    ...(querySites.length ? {querySites} : {}), ...(formSites.length ? {formSites} : {})};
 }
 
 /**
@@ -344,6 +539,7 @@ function arrayBindings(call) {
   const fn = call.parent;
   if (!ts.isArrowFunction(fn) || fn.body !== call || !fn.parameters.length) return [undefined];
   const map = fn.parent;
+  if (ts.isVariableDeclaration(map)) return wrapperBindings(fn);
   if (!ts.isCallExpression(map) || map.arguments[0] !== fn || !ts.isPropertyAccessExpression(map.expression) ||
       map.expression.name.text !== 'map') return [undefined];
   const input = map.expression.expression;
@@ -369,8 +565,14 @@ for (const row of records) {
       const callee = node.expression.getText(source);
       const match = /^(axios|request)(?:\.(get|post|delete|put|patch|head|options|request))?$/.exec(callee);
       if (match) {
-        const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+        const location = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+        const declaration = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+        if (!node.arguments.length && declaration && ts.isParameter(declaration)) {
+          (row.callbacks ??= []).push({line:location, name:callee});
+          return;
+        }
         for (const binding of arrayBindings(node)) {
+          const line = binding?.line ?? location;
           try {
             row.calls.push({line, ...request(node, match[2] === 'request' ? undefined : match[2], binding)});
           } catch (error) {

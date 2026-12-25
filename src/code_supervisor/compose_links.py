@@ -32,13 +32,15 @@ def ports(service):
     return result
 
 
-def proxy_targets(text, locations=None):
+def proxy_targets(text, locations=None, rewrites=None):
     """按 Nginx 块作用域展开已知 set 值，只校验代理的协议、主机和端口。
 
     Args:
         text: 单文件 Nginx 配置。
         locations: 可选输出，收集普通前缀与代理目标。
+        rewrites: 可选输出，按代理行号保存同一块内的重写。
     """
+    rules = [[]]
     prefixes = [None]
     scopes = [{}]
     conditional = [False]
@@ -72,6 +74,7 @@ def proxy_targets(text, locations=None):
         if token[0] == "}":
             if len(scopes) == 1 or command:
                 raise CheckError("Nginx 配置边界不完整")
+            rules.pop()
             prefixes.pop()
             scopes.pop()
             conditional.pop()
@@ -83,10 +86,13 @@ def proxy_targets(text, locations=None):
             raise CheckError("需要自包含且直接指向服务的 proxy_pass 配置")
         if token[0] == "{":
             match = re.fullmatch(r"location\s+(?:\^~\s+)?(/[\w./-]+)\s*", command)
+            rules.append([])
             prefixes.append(match[1] if match else None)
             scopes.append(scopes[-1].copy())
             conditional.append(kind == "if")
             continue
+        if kind == "rewrite":
+            rules[-1].append(" ".join(command.split()))
         if kind not in {"set", "proxy_pass"}:
             continue
         try:
@@ -112,6 +118,8 @@ def proxy_targets(text, locations=None):
             )
             if locations is not None and prefixes[-1]:
                 locations.append((prefixes[-1], line, value))
+                if rewrites is not None:
+                    rewrites[line] = rules[-1]
             targets.append((line, value))
     if len(scopes) != 1 or text[start:].strip() or not targets:
         raise CheckError("需要自包含且直接指向服务的 proxy_pass 配置")

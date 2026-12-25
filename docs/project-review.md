@@ -566,3 +566,27 @@ Spring 会保留可解析的映射和 Feign 常量解析结果。HTTP 优先匹�
 ### 子目录测试
 
 若包的 package.json 明确将 test 设为 `node --test`，且能找到对应的测试文件，草稿会生成带 TAP 摘要检查的测试命令。子项目使用 `cwd` 指定根目录内的测试工作目录。使用前确认依赖已按各子项目的锁文件安装。工具不会代为执行 npm 安装脚本，也不会将附带其他 shell 操作的 test 脚本转换成命令。
+
+### Maven 快照与 Python 环境
+
+即使项目根目录名为 `src`，工具也会把与模块 `pom.xml` 同级的 `target` 识别为 Maven 输出。索引中已跟踪的输入仍按文件保留，业务源码树里的同名包继续检查。Surefire 重写测试 XML 不应改变源码指纹。构建期间修改真实源码或规范文件仍会使快照失效。
+
+运行 `pyright` 时可通过 `SUPERVISOR_PYRIGHT_PYTHON` 指定受信任的解释器绝对路径，适用于依赖安装在工程外的情况。以下命令使用独立环境。
+
+```bash
+SUPERVISOR_PYRIGHT_PYTHON="$HOME/envs/app/bin/python" supervisor check . --profile full
+```
+
+已有显式配置时优先保留。自动识别仅考虑根目录下唯一带有 pyvenv.cfg 的 .venv 或 venv。共享系统依赖时还要求环境与工具使用相同的基础解释器和兼容的包目录。可从结果的 `python_environment` 核对所选环境。缺失导入仍会报告。
+
+### 内部鉴权和动态请求
+
+启用 `require_permissions` 时，工具仍会报告缺少指定注解的接口。对方法开头直接执行或通过唯一同类私有方法调用的部分权限拒绝分支，诊断会附带 `internal_guard`。这条证据只能说明存在拒绝逻辑，实际权限范围仍需结合调用者、数据归属及业务状态验证。
+
+HTTP 检查会跟踪 Vue methods 中简单的地址构造方法及局部请求封装的直接调用。作为方法参数传入的零参数 request 回调另记在 `callback_references`。一个封装可能对应多个调用点，因此复测时应同时比较已提取请求、实际核对数和待确认入口。
+
+对使用相对路径或 `@/` 命名导入的请求函数，`argument_bindings` 按直接调用点记录查询对象和 FormData 字段。仅当已识别的各调用点都提供必填字段时，工具才据此完成字段名比对。Vue 初始数据只提供声明线索，不能保证运行时值有效。文件内容、类型和动态调用仍需单独验证。
+
+在 `[settings.java-http]` 中同时设置 `nginx` 与 `compose` 后，工具可跟踪简单前缀重写、只读挂载和 Python HTTPServer 的读写分派。`alternate_routes` 会列出可定位的处理器文件和行号。容器启动条件、代理开关和连通性仍需实测。
+
+Spring 检查可沿同包中类型明确的调用跟踪拒绝分支，并在 `client_guards` 中关联唯一匹配的 Feign 调用与服务端鉴权证据。重载歧义和动态分派会限制追踪，匹配成功也不能证明调用方身份可信。

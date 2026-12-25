@@ -1,5 +1,6 @@
 """沿 Gateway 的 Path 和 StripPrefix 规则核对前端调用与 Spring MVC 声明。"""
 
+import ast
 import json
 from pathlib import Path
 import re
@@ -125,19 +126,187 @@ def mismatch(call, routes, endpoints, *, partial=False):
         if item.startswith("RequestParam:")
         and re.search(r"\bMultipartFile\b", item.split(":")[-1])
     }
-    if uploads:
+    forms = call.get("formSites", [])
+    if uploads and not (
+        forms and all(uploads.issubset(site.get("form", [])) for site in forms)
+    ):
         raise Unresolved("需核对 multipart 表单文件字段 " + ", ".join(sorted(uploads)))
     required = {
         item.split(":")[1]
         for item in endpoint["params"]
         if item.startswith("RequestParam:")
     }
-    missing = required - set(call["params"])
+    missing = required - uploads - set(call["params"])
+    sites = call.get("querySites", [])
+    if (
+        missing
+        and sites
+        and all(missing.issubset(site.get("keys", [])) for site in sites)
+    ):
+        return None
     if missing and call.get("paramsDynamic"):
         raise Unresolved("动态查询参数需确认 " + ", ".join(sorted(missing)))
     if missing:
         return "缺少必填查询参数 " + ", ".join(sorted(missing))
     return None
+
+
+def handler_routes(path, port):
+    """核对 Python HTTPServer 的监听端口、处理类与布尔读写分派。
+
+    Args:
+        path: Compose 命令对应的已选脚本。
+        port: 代理目标端口。
+    """
+    try:
+        tree = ast.parse(path.read_text())
+    except (SyntaxError, UnicodeError):
+        return []
+    factories = {
+        node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
+    }
+    found = []
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, ast.Call)
+            or ast.unparse(node.func).split(".")[-1]
+            not in {"ThreadingHTTPServer", "HTTPServer"}
+            or len(node.args) != 2
+        ):
+            continue
+        address, factory = node.args
+        if (
+            not isinstance(address, ast.Tuple)
+            or len(address.elts) != 2
+            or ast.unparse(address.elts[1]) != str(port)
+            or not isinstance(factory, ast.Call)
+        ):
+            continue
+        definition = factories.get(ast.unparse(factory.func))
+        if not definition or not isinstance(definition.body[-1], ast.Return):
+            continue
+        for cls in definition.body:
+            if (
+                not isinstance(cls, ast.ClassDef)
+                or not isinstance(definition.body[-1].value, ast.Name)
+                or cls.name != definition.body[-1].value.id
+            ):
+                continue
+            methods = {
+                item.name: item
+                for item in cls.body
+                if isinstance(item, ast.FunctionDef)
+            }
+            for verb, flag in (("GET", "False"), ("POST", "True")):
+                method = methods.get("do_" + verb)
+                if not method:
+                    continue
+                dispatch = re.fullmatch(
+                    r"self\.(\w+)\(" + flag + r"\)", ast.unparse(method.body[-1])
+                )
+                if not dispatch or dispatch[1] not in methods:
+                    continue
+                target = methods[dispatch[1]]
+                if len(target.args.args) != 2:
+                    continue
+                name = target.args.args[1].arg
+                for branch in ast.walk(target):
+                    if (
+                        not isinstance(branch, ast.If)
+                        or not isinstance(branch.test, ast.BoolOp)
+                        or not isinstance(branch.test.op, ast.And)
+                    ):
+                        continue
+                    conditions = [ast.unparse(v) for v in branch.test.values]
+                    if (name if verb == "POST" else "not " + name) not in conditions:
+                        continue
+                    for predicate in conditions:
+                        route = re.fullmatch(r"self\.path == '(/[\w./-]*)'", predicate)
+                        prefix = re.fullmatch(
+                            r"self\.path\.startswith\('(/[\w./-]*/)'\)", predicate
+                        )
+                        if route or prefix:
+                            found.append(
+                                dict(
+                                    verb=verb,
+                                    path=(route or prefix)[1],
+                                    prefix=bool(prefix),
+                                    line=branch.lineno,
+                                )
+                            )
+    return found
+
+
+def handler_index(root, options, files):
+    """将简单前缀重写与 Compose 只读挂载的 Python 入口关联。
+
+    Args:
+        root: 项目根目录。
+        options: Nginx 和 Compose 配置。
+        files: 扫描器选中的源码。
+    """
+    from .compose_links import proxy_targets
+
+    if not options.get("compose") or not options.get("nginx"):
+        return {}
+    compose = inside(root, options["compose"])
+    data = yaml.safe_load(compose.read_text())
+    if not isinstance(data, dict) or not isinstance(data.get("services"), dict):
+        raise CheckError("Compose 缺少有效的 services 映射")
+    services = data["services"]
+    locations = []
+    rewrites = {}
+    proxy_targets(inside(root, options["nginx"]).read_text(), locations, rewrites)
+    index = {}
+    for prefix, line, address in locations:
+        target = re.fullmatch(r"http://([\w.-]+):(\d+)", address)
+        if not target or rewrites.get(line) != [f"rewrite ^{prefix}(.*)$ /$1 break"]:
+            continue
+        service = services.get(target[1], {})
+        if not isinstance(service, dict) or not isinstance(
+            service.get("volumes"), list
+        ):
+            continue
+        if sum(loc[1] == line for loc in locations) != 1:
+            continue
+        command = service.get("command")
+        if (
+            not isinstance(command, list)
+            or len(command) != 2
+            or command[0] not in ("python", "python3")
+            or not isinstance(command[1], str)
+        ):
+            continue
+        paths = []
+        for mount in service.get("volumes", []):
+            if not isinstance(mount, str):
+                continue
+            fields = mount.split(":")
+            if (
+                len(fields) != 3
+                or fields[2] != "ro"
+                or not fields[0].startswith(".")
+                or not fields[1].startswith("/")
+            ):
+                continue
+            script = Path(command[1])
+            if not script.is_relative_to(fields[1]):
+                continue
+            path = (
+                compose.parent / fields[0] / script.relative_to(fields[1])
+            ).resolve()
+            if (
+                path.is_relative_to(root)
+                and files.get(path.relative_to(root).as_posix()) == "python"
+            ):
+                paths.append(path)
+        if len(paths) == 1:
+            index[line] = (
+                target[1],
+                paths[0].relative_to(root).as_posix(),
+                handler_routes(paths[0], target[2]),
+            )
+    return index
 
 
 def proxy_evidence(root, options, scripts):
@@ -282,12 +451,18 @@ def http(root, files, options, output):
             middleware.setdefault(Path(record["file"]).parent, []).append(
                 dict(item, file=record["file"])
             )
+    handlers = {}
     try:
         proxies = proxy_evidence(root, options, scripts)
     except errors as exc:
         incomplete.append(dict(stage="nginx", reason=str(exc)))
         proxies = {}
+    try:
+        handlers = handler_index(root, options, files)
+    except errors as exc:
+        incomplete.append(dict(stage="compose", reason=str(exc)))
     indirect = []
+    bindings = []
     partial = server["status"] == "error" or bool(server.get("unparsed"))
     for row in records:
         incomplete.extend(
@@ -295,6 +470,15 @@ def http(root, files, options, output):
         )
         for call in row["calls"]:
             count += 1
+            if call.get("formSites") or call.get("querySites"):
+                bindings.append(
+                    dict(
+                        file=row["file"],
+                        line=call["line"],
+                        query=call.get("querySites", []),
+                        form=call.get("formSites", []),
+                    )
+                )
             dynamic += bool(call.get("paramsDynamic"))
             if routes is None or "endpoints" not in server:
                 continue
@@ -314,6 +498,27 @@ def http(root, files, options, output):
             )
             if entry:
                 kind, source, line = entry
+                evidence = {}
+                if kind == "nginx" and line in handlers:
+                    service, script, patterns = handlers[line]
+                    forwarded = "/" + call["path"][len(source) :]
+                    hits = [
+                        p
+                        for p in patterns
+                        if p["verb"] == call["verb"]
+                        and (
+                            forwarded.startswith(p["path"])
+                            if p["prefix"]
+                            else forwarded == p["path"]
+                        )
+                    ]
+                    if len(hits) == 1:
+                        evidence = dict(
+                            handler_file=script,
+                            handler_line=hits[0]["line"],
+                            service=service,
+                            forwarded=forwarded,
+                        )
                 indirect.append(
                     dict(
                         file=row["file"],
@@ -321,6 +526,7 @@ def http(root, files, options, output):
                         path=call["path"],
                         verb=call["verb"],
                         via=kind,
+                        **evidence,
                         source=options["nginx"] if kind == "nginx" else source,
                         source_line=line,
                         reason="需核对代理开关、转发和处理器条件",
@@ -353,6 +559,12 @@ def http(root, files, options, output):
         report=str(report),
         spring_status=server["status"],
         unparsed=incomplete,
+        callback_references=[
+            dict(item, file=row["file"])
+            for row in records
+            for item in row.get("callbacks", [])
+        ],
+        argument_bindings=bindings,
         alternate_routes=indirect,
         checked_requests=checked,
         extracted_requests=count,

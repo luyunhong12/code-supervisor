@@ -87,7 +87,14 @@ def infrastructure(root, doc):
         if (
             isinstance(cloud, dict)
             and isinstance(cloud.get("gateway"), dict)
-            and cloud["gateway"].get("routes")
+            and (
+                cloud["gateway"].get("routes")
+                or (
+                    isinstance(cloud["gateway"].get("server"), dict)
+                    and isinstance(cloud["gateway"]["server"].get("webflux"), dict)
+                    and cloud["gateway"]["server"]["webflux"].get("routes")
+                )
+            )
         ):
             gateways.append(name)
     additions = {}
@@ -110,6 +117,7 @@ def infrastructure(root, doc):
             additions["java-http"] = {**settings, "frontend": "."}
             if len(proxies) == 1:
                 additions["java-http"]["nginx"] = proxies[0]["nginx"]
+                additions["java-http"]["compose"] = proxies[0]["compose"]
     for check, settings in additions.items():
         doc["checks"].append(check)
         doc["settings"][check] = settings

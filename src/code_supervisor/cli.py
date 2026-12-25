@@ -379,6 +379,14 @@ def write_report(output, report):
             lines.append(
                 f"  入口待确认 {entry['file']}:{entry['line']} {entry['verb']} {entry['path']} 经 {entry['via']} {entry['source']}:{entry['source_line']}"
             )
+            if entry.get("handler_file"):
+                lines.append(
+                    f"    静态处理分支 {entry['service']} {entry['forwarded']} {entry['handler_file']}:{entry['handler_line']}"
+                )
+        for link in result.get("client_guards", []):
+            lines.append(
+                f"  Feign {link['client']}:{link['line']} → {link['controller']}:{link['controller_line']} 权限声明或内部检查 {link['guard']}"
+            )
         for phase in result.get("stages", []):
             lines.append(
                 f"  {phase['stage']} {phase['status']} 证据 {phase.get('log', '')}"
